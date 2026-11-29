@@ -18,7 +18,7 @@ src/                  Core library (this is what ships)
   FR_defs.h           Type aliases (s8, s16, s32, u8, u16, u32)
   FR_math_2D.h/.cpp   Optional C++ 2D transform class
 
-tests/                Test suite (8 programs, run via `make test`)
+tests/                Test suite (10 programs, run via `make test`)
 examples/             Arduino .ino sketches + POSIX example
 docs/                 Markdown documentation
 pages/                HTML documentation (mirrors docs/)
@@ -32,6 +32,8 @@ dev/                  Development notes and planning (not shipped)
 ```bash
 make lib              # compile library objects
 make test             # run full test suite (98% line coverage, 100% of reachable branches)
+make test-print       # print/parse functions: every-input sweeps + seeded fuzz (part of make test)
+make fuzz             # libFuzzer on the print/parse functions (clang with libFuzzer)
 make examples         # build example programs
 make size-report      # cross-compile size report (Docker)
 make size-update      # size report + patch doc files
@@ -99,8 +101,8 @@ Define before including `FR_math.h` to exclude optional subsystems:
 
 | Define | Removes | Savings |
 |---|---|---|
-| `FR_CORE_ONLY` | Print + waves (shorthand for both below) | ~1.9 KB |
-| `FR_NO_PRINT` | `FR_printNumF/D/H`, `FR_numstr` | ~1.3 KB |
+| `FR_CORE_ONLY` | Print + waves (shorthand for both below) | ~2.5 KB |
+| `FR_NO_PRINT` | `FR_printNumF/D/H` (and their `_ctx` forms), `FR_numstr` | ~1.8 KB |
 | `FR_NO_WAVES` | `fr_wave_*`, `fr_adsr_*`, `FR_HZ2BAM_INC` | ~0.6 KB |
 
 `FR_TRIG_S16_SAFE` (default off, define when compiling `FR_math.c`): s16-safe

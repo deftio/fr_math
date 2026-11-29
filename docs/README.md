@@ -86,7 +86,7 @@ for sweeps at radixes 8, 12, 16, and 24.
 | Wave generators | `fr_wave_sqr`, `fr_wave_pwm`, `fr_wave_tri`, `fr_wave_saw`, `fr_wave_tri_morph`, `fr_wave_noise` |
 | Envelope | `fr_adsr_init`, `fr_adsr_trigger`, `fr_adsr_release`, `fr_adsr_step` |
 | 2D transforms | `FR_Matrix2D_CPT` (mul, add, sub, det, inv, setrotate, XFormPtI, XFormPtI16) |
-| Formatted output | `FR_printNumD`, `FR_printNumF`, `FR_printNumH`, `FR_numstr` |
+| Formatted output | `FR_printNumD`, `FR_printNumF`, `FR_printNumH` (each with a `_ctx` form), `FR_numstr` |
 
 Every function is covered by the TDD characterization suite in
 [`tests/test_tdd.cpp`](../tests/test_tdd.cpp).
@@ -99,8 +99,8 @@ for ROM-constrained targets. Define them before including `FR_math.h`
 
 | Define | What it removes | Typical savings |
 |---|---|---|
-| `FR_CORE_ONLY` | Everything below (print + waves) | ~1.9 KB |
-| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH`, `FR_numstr` | ~1.3 KB |
+| `FR_CORE_ONLY` | Everything below (print + waves) | ~2.5 KB |
+| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH` (and their `_ctx` forms), `FR_numstr` | ~1.8 KB |
 | `FR_NO_WAVES` | `fr_wave_*` (6 shapes), `fr_adsr_*` (ADSR envelope), `FR_HZ2BAM_INC` | ~0.6 KB |
 
 `FR_CORE_ONLY` is a convenience shorthand that defines both
@@ -151,7 +151,7 @@ generic `float` replacement.
  * the decimal point, and num_digits says how many digits that is.
  * Think: FR_NUM(3, 14159, 5, 16) means "3.14159" at radix 16.
  */
-s32 pi   = FR_NUM(3, 14159, 5, R);  /* 3.14159 → raw 205886 at r16  */
+s32 pi   = FR_NUM(3, 14159, 5, R);  /* 3.14159 → raw 205887 at r16  */
 s32 half = FR_NUM(0, 5, 1, R);      /* 0.5     → raw 32768           */
 s32 neg  = FR_NUM(-2, 75, 2, R);    /* -2.75   → raw -180224         */
 
@@ -202,7 +202,7 @@ s32 ex    = FR_EXP(I2FR(1, R), R);        /* macro: scales then calls
  */
 int my_putchar(char c) { return putchar(c); }  /* or your UART func */
 
-FR_printNumF(my_putchar, pi, R, 8, 5);    /* prints " 3.14159"      */
+FR_printNumF(my_putchar, pi, R, 8, 5);    /* prints " 3.14158" (truncates) */
 FR_printNumF(my_putchar, neg, R, 8, 2);   /* prints "   -2.75"      */
 FR_printNumD(my_putchar, FR2I(lg, R), 4); /* prints "   9" (integer)*/
 ```

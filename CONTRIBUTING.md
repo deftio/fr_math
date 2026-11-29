@@ -158,6 +158,11 @@ ones you will touch most:
    this fails.
 3. **Full coverage** (`tests/test_full_coverage.c`): dark corners and
    regression tests for past bugs.
+4. **Print and parse** (`tests/test_print.c`): the print functions and
+   `FR_numstr` at every radix 0..31, checked against the C library's
+   exact `printf`, then 2,000,000 seeded random cases. A failure prints
+   the seed; rerun with `./build/test_print --seed <seed>`. For a
+   longer, coverage-guided run use `make fuzz` (clang with libFuzzer).
 
 All of them must pass. Before a PR that touches `src/`, also run
 `make test-shift` (clang, shift-overflow checker).

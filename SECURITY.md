@@ -85,8 +85,16 @@ a real issue in public first.
 
 ## How we keep the library safe
 
-- The full test suite runs in CI on gcc and clang, and again under
-  UndefinedBehaviorSanitizer with integer-overflow checks.
+- The full test suite, including every input at radix 16 and below,
+  runs in CI on gcc and clang, as a 32-bit build, and under
+  AddressSanitizer and UndefinedBehaviorSanitizer with a shift-overflow
+  checker. Before each release the sanitizer checks run again locally,
+  and the library is compiled for about 20 targets from 8-bit AVR to
+  64-bit (local release gates in `tools/make_release.sh`).
+- The print and parse functions (`FR_printNum*`, `FR_numstr`) are
+  fuzzed on every push: a seeded fuzzer in the test suite and a
+  libFuzzer job, both checking every output against the C library's
+  `printf` under the sanitizers.
 - GitHub code scanning (CodeQL) runs on every push and weekly.
 - The library has no dependencies; GitHub Actions used by CI are pinned
   to commit SHAs and kept up to date by Dependabot.

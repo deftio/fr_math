@@ -49,6 +49,9 @@ one screen.</p>
 <tr><td><code>make test-exhaustive</code></td><td>Every function at every radix 0..16 on every input in its domain, against a double reference (part of <code>make test</code>, ~20 s). Report: <code>build/test_exhaustive_report.md</code>.</td></tr>
 <tr><td><code>make test-exhaustive-s32</code></td><td>Adds every one of the 2<sup>32</sup> inputs at radix 16 for the six angle functions (~10 min).</td></tr>
 <tr><td><code>make test-shift</code></td><td>Every suite rebuilt with clang and the shift-overflow checker in <code>tests/ubsan_shift_check.c</code>.</td></tr>
+<tr><td><code>make test-print</code></td><td>The print functions and <code>FR_numstr</code> at every radix 0..31 against the C library&rsquo;s exact <code>printf</code>: every <code>s16</code> value and every <code>s16</code> pattern in the top 16 bits, <code>prec</code> 0..12 truncated and rounded, then 2,000,000 seeded random cases (part of <code>make test</code>, ~15 s). A failure prints its seed: <code>./build/test_print --seed &lt;seed&gt;</code>.</td></tr>
+<tr><td><code>make test-print-s32</code></td><td>Adds every one of the 2<sup>32</sup> inputs to <code>FR_printNumF</code> at radix 31, truncated and rounded (~30 min).</td></tr>
+<tr><td><code>make fuzz</code></td><td>Coverage-guided fuzzing of the print and parse functions with libFuzzer, ASan and UBSan (<code>FUZZ_TIME=60</code> seconds by default). Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (<code>FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang</code>).</td></tr>
 <tr><td><code>make coverage</code></td><td>Build with <code>-ftest-coverage -fprofile-arcs</code>, run tests, emit lcov report.</td></tr>
 <tr><td><code>make clean</code></td><td>Remove <code>build/</code>.</td></tr>
 <tr><td><code>make cleanall</code></td><td>Remove <code>build/</code> plus editor backups.</td></tr>
@@ -203,26 +206,26 @@ usage will be smaller.</p>
 <table>
 <thead><tr><th>Target</th><th>Lean</th><th>Core</th><th>Full</th></tr></thead>
 <tbody>
-<tr><td>AVR ATmega328P</td><td>9.3 KB</td><td>13.8 KB</td><td>16.8 KB</td></tr>
-<tr><td>AVR ATtiny85</td><td>9.6 KB</td><td>14.4 KB</td><td>17.3 KB</td></tr>
-<tr><td>68HC11</td><td>13.6 KB</td><td>19.3 KB</td><td>24.0 KB</td></tr>
-<tr><td>MSP430</td><td>8.1 KB</td><td>11.7 KB</td><td>14.2 KB</td></tr>
-<tr><td>Cortex-M4 (STM32)</td><td>3.4 KB</td><td>4.8 KB</td><td>6.0 KB</td></tr>
-<tr><td>Cortex-M0 (RP2040)</td><td>3.6 KB</td><td>5.0 KB</td><td>6.3 KB</td></tr>
-<tr><td>ARM Thumb</td><td>3.6 KB</td><td>5.1 KB</td><td>6.5 KB</td></tr>
-<tr><td>Xtensa LX7 (ESP32-S3)</td><td>4.0 KB</td><td>5.6 KB</td><td>6.9 KB</td></tr>
-<tr><td>RISC-V rv32</td><td>4.2 KB</td><td>6.0 KB</td><td>7.4 KB</td></tr>
-<tr><td>Xtensa LX106 (ESP8266)</td><td>4.4 KB</td><td>6.3 KB</td><td>8.0 KB</td></tr>
-<tr><td>ARM32</td><td>4.5 KB</td><td>6.3 KB</td><td>8.3 KB</td></tr>
-<tr><td>m68k</td><td>4.4 KB</td><td>6.7 KB</td><td>8.4 KB</td></tr>
-<tr><td>x86-32</td><td>5.5 KB</td><td>7.7 KB</td><td>9.9 KB</td></tr>
-<tr><td>MIPS32</td><td>5.8 KB</td><td>8.2 KB</td><td>10.6 KB</td></tr>
-<tr><td>PowerPC</td><td>6.0 KB</td><td>8.7 KB</td><td>11.3 KB</td></tr>
-<tr><td>TCC x86</td><td>8.1 KB</td><td>11.9 KB</td><td>15.7 KB</td></tr>
-<tr><td>RISC-V rv64</td><td>4.3 KB</td><td>6.0 KB</td><td>7.5 KB</td></tr>
-<tr><td>x86-64 (GCC)</td><td>5.1 KB</td><td>6.9 KB</td><td>8.9 KB</td></tr>
-<tr><td>AArch64 (ARM64)</td><td>5.1 KB</td><td>7.3 KB</td><td>9.5 KB</td></tr>
-<tr><td>x86-64 (Clang)</td><td>4.8 KB</td><td>7.0 KB</td><td>9.5 KB</td></tr>
+<tr><td>AVR ATmega328P</td><td>9.3 KB</td><td>13.8 KB</td><td>17.2 KB</td></tr>
+<tr><td>AVR ATtiny85</td><td>9.6 KB</td><td>14.4 KB</td><td>17.8 KB</td></tr>
+<tr><td>68HC11</td><td>13.6 KB</td><td>19.3 KB</td><td>24.7 KB</td></tr>
+<tr><td>MSP430</td><td>8.1 KB</td><td>11.7 KB</td><td>14.4 KB</td></tr>
+<tr><td>Cortex-M4 (STM32)</td><td>3.4 KB</td><td>4.8 KB</td><td>6.2 KB</td></tr>
+<tr><td>Cortex-M0 (RP2040)</td><td>3.6 KB</td><td>5.0 KB</td><td>6.5 KB</td></tr>
+<tr><td>ARM Thumb</td><td>3.6 KB</td><td>5.1 KB</td><td>6.8 KB</td></tr>
+<tr><td>Xtensa LX7 (ESP32-S3)</td><td>4.0 KB</td><td>5.6 KB</td><td>7.2 KB</td></tr>
+<tr><td>RISC-V rv32</td><td>4.2 KB</td><td>6.0 KB</td><td>7.7 KB</td></tr>
+<tr><td>Xtensa LX106 (ESP8266)</td><td>4.4 KB</td><td>6.3 KB</td><td>8.3 KB</td></tr>
+<tr><td>ARM32</td><td>4.5 KB</td><td>6.3 KB</td><td>8.6 KB</td></tr>
+<tr><td>m68k</td><td>4.4 KB</td><td>6.7 KB</td><td>8.6 KB</td></tr>
+<tr><td>x86-32</td><td>5.5 KB</td><td>7.7 KB</td><td>10.6 KB</td></tr>
+<tr><td>MIPS32</td><td>5.8 KB</td><td>8.2 KB</td><td>11.1 KB</td></tr>
+<tr><td>PowerPC</td><td>6.0 KB</td><td>8.7 KB</td><td>12.1 KB</td></tr>
+<tr><td>TCC x86</td><td>8.1 KB</td><td>11.9 KB</td><td>16.4 KB</td></tr>
+<tr><td>RISC-V rv64</td><td>4.3 KB</td><td>6.0 KB</td><td>7.9 KB</td></tr>
+<tr><td>x86-64 (GCC)</td><td>5.1 KB</td><td>6.9 KB</td><td>9.5 KB</td></tr>
+<tr><td>AArch64 (ARM64)</td><td>5.1 KB</td><td>7.3 KB</td><td>10.2 KB</td></tr>
+<tr><td>x86-64 (Clang)</td><td>4.8 KB</td><td>7.0 KB</td><td>10.2 KB</td></tr>
 </tbody>
 </table>
 <!-- SIZE_TABLE_END -->
@@ -237,8 +240,8 @@ for ROM-constrained targets. Define them before including
 <thead><tr><th>Define</th><th>What it removes</th><th>Typical savings</th></tr></thead>
 <tbody>
 <tr><td><code>FR_LEAN</code></td><td>Degree trig, BAM tan, angle converters, <code>FR_log10</code>, <code>FR_hypot</code>, waves + ADSR</td><td>~3.7 KB</td></tr>
-<tr><td><code>FR_CORE_ONLY</code></td><td>Print + waves (shorthand for both below)</td><td>~1.9 KB</td></tr>
-<tr><td><code>FR_NO_PRINT</code></td><td><code>FR_printNumF</code>, <code>FR_printNumD</code>, <code>FR_printNumH</code>, <code>FR_numstr</code></td><td>~1.3 KB</td></tr>
+<tr><td><code>FR_CORE_ONLY</code></td><td>Print + waves (shorthand for both below)</td><td>~2.5 KB</td></tr>
+<tr><td><code>FR_NO_PRINT</code></td><td><code>FR_printNumF</code>, <code>FR_printNumD</code>, <code>FR_printNumH</code> (and their <code>_ctx</code> forms), <code>FR_numstr</code></td><td>~1.8 KB</td></tr>
 <tr><td><code>FR_NO_WAVES</code></td><td><code>fr_wave_*</code> (6 shapes), <code>fr_adsr_*</code> (ADSR envelope), <code>FR_HZ2BAM_INC</code></td><td>~0.6 KB</td></tr>
 </tbody>
 </table>
@@ -322,8 +325,32 @@ starts from a clean checkout. Its jobs:</p>
 <tr><td><code>avr-16bit-int</code></td><td>Compiles every build variant with <code>avr-gcc</code> (16-bit <code>int</code>) and fails on any shift or overflow warning, or if any lookup table lands in RAM (<code>.data</code> / <code>.rodata</code>) instead of flash.</td></tr>
 <tr><td><code>test-32bit</code></td><td><code>make test</code> built with <code>-m32</code>.</td></tr>
 <tr><td><code>overflow-tests</code></td><td><code>make test</code> under AddressSanitizer + UndefinedBehaviorSanitizer (clang), then <code>make test-shift</code>. Any report fails the job.</td></tr>
+<tr><td><code>fuzz</code></td><td><code>make fuzz</code> for 120 s. A failing input is uploaded as a build artifact.</td></tr>
 </tbody>
 </table>
+
+<p>The <code>build-and-test</code> and <code>avr-16bit-int</code> checks are required on <code>master</code>.</p>
+
+<h3>Local release gates</h3>
+
+<p><code>tools/make_release.sh</code> (full run and <code>--validate</code>) also runs these
+checks on your machine before anything is pushed, so a problem shows up
+before CI. A missing tool fails the gate with a message; it is never
+skipped silently.</p>
+
+<table>
+<thead><tr><th>Gate</th><th>What it does</th><th>Needs</th></tr></thead>
+<tbody>
+<tr><td>Sanitizers</td><td><code>make test</code> under AddressSanitizer + UndefinedBehaviorSanitizer (clang). Any report fails.</td><td>clang</td></tr>
+<tr><td>Shift overflow</td><td><code>make test-shift</code> (see <code>tests/ubsan_shift_check.c</code>).</td><td>clang</td></tr>
+<tr><td>Cross-compile</td><td><code>scripts/crossbuild_sizes.sh</code>: the library for about 20 targets (ARM, RISC-V, AVR, MSP430, 68HC11, x86-32 with <code>-m32</code>, ...); any compile failure fails.</td><td>Docker, <code>xelp-crossbuild</code> image</td></tr>
+</tbody>
+</table>
+
+<p>The 32-bit build is compiled locally but its tests are not run (on an
+Apple Silicon Mac that needs x86 emulation); the <code>test-32bit</code> CI job
+runs them. <code>--skip-cross</code> skips the Docker gate (for a quick local
+check, not for a release).</p>
 
 <p>GitHub code scanning (CodeQL) also runs on every push and weekly. To run
 the same queries locally before pushing, use <code>make codeql</code> (needs the
@@ -363,5 +390,7 @@ versions and their highlights.</p>
 <footer id="site-footer"></footer>
 
 <script src="../assets/site.js"></script>
+<script data-goatcounter="https://deftio.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>

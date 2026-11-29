@@ -4,6 +4,22 @@ Release highlights. For the full per-symbol change log, see
 [release_notes.md](https://github.com/deftio/fr_math/blob/master/release_notes.md)
 in the repo.
 
+## v2.0.13 — 2026
+
+Print-function release (issues #20 and #21). Existing calls print the
+same output as 2.0.12 wherever 2.0.12 was right.
+
+- **Fixed: wrong digits at radix 29-31** in `FR_printNumF` (0.9 printed `0.0111`), and `INT_MIN` undefined behavior in `FR_printNumD` where `long` is 32 bits.
+- **Fixed on 8/16-bit targets**: `FR_printNumF` cut integer parts above 65535 to 16 bits (AVR, MSP430, 68HC11).
+- **Fixed: undefined shifts** for a radix outside 0..31 in `FR_printNumF` (now returns -1) and above 31 in `FR_numstr` (now returns 0).
+- **New `_ctx` forms**: `FR_printNumF_ctx`, `FR_printNumD_ctx` and `FR_printNumH_ctx` pass a context pointer to the output function, so one function can drive any number of UARTs or consoles without a global. `FR_printNumD_ctx` takes `s32` and `FR_printNumH_ctx` takes `u32` on every target; hex can drop leading zeros or zero-pad.
+- **Rounding**: `FR_PRINT_ROUND` rounds half away from zero at `prec` digits, still with no buffer.
+- **No division**: decimal digits are counted out by subtracting powers of ten. A print-only program links 520 bytes smaller on Cortex-M0; the full library grows by about 0.2 KB on Cortex-M4.
+- **Fuzz testing**: every output is checked against the C library's exact `printf` at every radix 0..31 (about 237 million checks in `make test`), and a libFuzzer job runs on every push.
+- **Release script**: local release gates (sanitizers, shift-overflow checker, cross-compile for about 20 targets) run before validation.
+
+---
+
 ## v2.0.12 — 2026
 
 Correctness release: every function was tested on every input at every

@@ -1269,6 +1269,123 @@ s32 FR_log10(s32 input, u16 radix, u16 output_radix)
 #endif
 
 #ifndef FR_NO_PRINT
+/*=======================================================
+ * Formatted output
+ *
+ * Each printer has two forms:
+ *   - The _ctx form takes an output function with a context pointer,
+ *     f(ctx, c), so output can go to one particular UART, socket or
+ *     console instance without a global or a wrapper per destination.
+ *   - The original form takes f(c) and is a thin wrapper over the
+ *     _ctx form; its output is unchanged.
+ *
+ * The return value of f is ignored. Each printer returns the number of
+ * characters written, or -1 (and writes nothing) for a bad argument:
+ * f NULL, radix outside 0..31, or a width that cannot be counted in an
+ * int.
+ *
+ * Decimal digits are produced without division: each digit is counted
+ * out by subtracting a power of ten from the table below, at most 9
+ * compares and subtracts per digit. On cores with no hardware divider
+ * (Cortex-M0/M0+, AVR, MSP430 without MPY32, 8051) every / and % is a
+ * library call, and the old loops made about three per digit.
+ */
+
+/* Powers of ten, 10^0 .. 10^9: shared by the printers and FR_numstr. */
+static const FR_PGM u32 gFR_POW10[10] = {
+	1ul, 10ul, 100ul, 1000ul, 10000ul,
+	100000ul, 1000000ul, 10000000ul, 100000000ul, 1000000000ul
+};
+
+/* INT_MAX without <limits.h> (not available under FR_NO_STDINT). */
+#define FR_PRINT_INT_MAX ((int)(~0u >> 1))
+
+/* Adapter that lets the f(c) printers call the _ctx implementations. */
+typedef struct { int (*f)(char); } fr_plain_out;
+
+static int fr_plain_put(void *ctx, char c)
+{
+	return ((fr_plain_out *)ctx)->f(c);
+}
+
+/* Number of decimal digits in v (1 for v == 0). */
+static int fr_dec_digits(u32 v)
+{
+	int d = 1;
+	while (d < 10 && v >= gFR_POW10[d])
+		d++;
+	return d;
+}
+
+/* Write v as ndig decimal digits, most significant first. ndig must be
+ * fr_dec_digits(v) or more (extra leading digits print as '0'), and at
+ * most 10. */
+static void fr_put_dec(int (*f)(void *, char), void *ctx, u32 v, int ndig)
+{
+	while (ndig-- > 0)
+	{
+		u32 p = gFR_POW10[ndig];
+		char d = '0';
+		while (v >= p)
+		{
+			v -= p;
+			d++;
+		}
+		f(ctx, d);
+	}
+}
+
+/* Write spaces until `used` characters would fill `pad`. Returns the
+ * number written. used >= 0. */
+static int fr_put_pad(int (*f)(void *, char), void *ctx, int pad, int used)
+{
+	int w = 0;
+	while (pad > used)
+	{
+		f(ctx, ' ');
+		pad--;
+		w++;
+	}
+	return w;
+}
+
+/* Next decimal digit of a binary fraction held at 31 bits: *frac is in
+ * [0, 2^31). Returns floor(*frac * 10 / 2^31) and leaves the remainder
+ * in *frac. *frac * 10 needs 35 bits (the overflow behind issue #20),
+ * so it is split at bit 28 into a (top 3 bits) and lo:
+ *   10 * frac = (10a + (10lo >> 28)) * 2^28 + (10lo & (2^28 - 1)),
+ * with 10lo < 10 * 2^28 < 2^32. All shifts are by constants, which
+ * matters on AVR, where a shift by a variable is a loop. */
+static int fr_frac_digit(u32 *frac)
+{
+	u32 x = *frac;
+	u32 b = (x & 0x0fffffffu) * 10u;
+	u32 q = (x >> 28) * 10u + (b >> 28);   /* < 80 */
+	*frac = ((q & 7u) << 28) | (b & 0x0fffffffu);
+	return (int)(q >> 3);
+}
+
+/***************************************
+ * FR_printNumD_ctx - write a decimal integer with space padding.
+ *
+ * Equivalent to "%*ld" in printf, modulo the return convention.
+ *
+ *   f, ctx  : output function, called as f(ctx, c). f must not be NULL.
+ *   n       : signed 32-bit integer to print (also on 16-bit-int
+ *             targets).
+ *   pad     : minimum field width; spaces are prepended to reach it.
+ *
+ * Returns the number of characters written, or -1 if f is NULL.
+ */
+int FR_printNumD_ctx(int (*f)(void *ctx, char c), void *ctx, s32 n, int pad)
+{
+	/* An integer is a fixed-point value at radix 0 with no fraction
+	 * digits; FR_printNumF_ctx negates in unsigned arithmetic, so
+	 * INT32_MIN is defined on every target (the old -(long)n
+	 * overflowed where long is 32 bits; issue #20). */
+	return FR_printNumF_ctx(f, ctx, n, 0, pad, 0, 0);
+}
+
 /***************************************
  * FR_printNumD - write a decimal integer with space padding.
  *
@@ -1282,62 +1399,110 @@ s32 FR_log10(s32 input, u16 radix, u16 output_radix)
  */
 int FR_printNumD(int (*f)(char), int n, int pad)
 {
-	unsigned int mag;
-	int written = 0, neg = 0;
-	int digits = 1;
-	unsigned int t;
+	fr_plain_out o;
 
 	if (!f)
 		return -1;
+	o.f = f;
+	return FR_printNumD_ctx(fr_plain_put, &o, (s32)n, pad);
+}
 
-	if (n < 0)
-	{
-		neg = 1;
-		mag = (unsigned int)(-(long)n); /* safe for INT_MIN */
-	}
-	else
-	{
-		mag = (unsigned int)n;
-	}
+/***************************************
+ * FR_printNumF_ctx - write a fixed-point number as a decimal string.
+ *
+ *   f, ctx : output function, called as f(ctx, c). f must not be NULL.
+ *   n      : signed fixed-point value at the given radix.
+ *   radix  : number of fractional bits in n, 0..31.
+ *   pad    : minimum field width (including sign and decimal point).
+ *   prec   : number of fractional digits to print (0: no decimal point).
+ *   flags  : FR_PRINT_ROUND rounds half away from zero at prec digits,
+ *            as "%.*f" does except on exact ties, where printf rounds to
+ *            even. 0 truncates. Other bits are ignored.
+ *
+ * Every digit is exact: a value at radix r has at most r fractional
+ * decimal digits, and digits past those print as '0'.
+ *
+ * Returns the number of characters written, or -1 (nothing written) if
+ * f is NULL, radix is outside 0..31, or prec is too large to count.
+ */
+int FR_printNumF_ctx(int (*f)(void *ctx, char c), void *ctx, s32 n, int radix,
+                     int pad, int prec, int flags)
+{
+	u32 mag, mag_int, frac;
+	int written, int_digits, i, neg = (n < 0);
+	int carry_at;   /* fraction digit that gets +1 from rounding */
 
-	/* Count decimal digits in mag (always at least 1 for n=0). */
-	t = mag;
-	while (t >= 10)
-	{
-		t /= 10;
-		digits++;
-	}
+	if (!f || radix < 0 || radix > 31)
+		return -1;
+	if (prec < 0)
+		prec = 0;
+	if (pad < 0)
+		pad = 0;
+	if (prec > FR_PRINT_INT_MAX - 13) /* sign + 10 digits + '.' + prec */
+		return -1;
 
-	/* Pad with spaces. The total width includes the sign. */
+	/* Negate in unsigned arithmetic: defined for INT32_MIN. */
+	mag = neg ? (u32)0 - (u32)n : (u32)n;
+	mag_int = mag >> radix;
+	/* The fraction, moved up to 31 bits (exact): one digit routine for
+	 * every radix. radix 0 has no fraction (mag << 31 is not taken). */
+	frac = radix ? (mag << (31 - radix)) & 0x7fffffffu : 0;
+	carry_at = prec;    /* prec: no fraction digit changes */
+
+	if ((flags & FR_PRINT_ROUND) && radix > 0)
 	{
-		int total = digits + (neg ? 1 : 0);
-		while (pad-- > total)
+		/* Run the digits once without printing to find what is left
+		 * after prec digits, and the last digit below 9: a round-up
+		 * adds 1 there and zeroes the 9s after it. With no such digit
+		 * the carry goes into the integer part. Doing this first keeps
+		 * the output streaming (no buffer) and the padding right
+		 * (9.99 rounds to 10.0). */
+		u32 t = frac;
+		int last_low = -1;
+		for (i = 0; i < prec; i++)
+			if (fr_frac_digit(&t) < 9)
+				last_low = i;
+		if (t >= 0x40000000u)   /* remainder >= one half */
 		{
-			f(' ');
-			written++;
+			if (last_low < 0)
+			{
+				mag_int++;   /* <= 2^30 + 1 at radix >= 1: no overflow */
+				frac = 0;
+			}
+			else
+				carry_at = last_low;
 		}
+	}
+
+	int_digits = fr_dec_digits(mag_int);
+
+	/* Padding: written as a comparison so a huge prec cannot overflow. */
+	{
+		int used = neg + int_digits + ((prec > 0) ? 1 : 0);
+		written = (pad - used > prec) ? fr_put_pad(f, ctx, pad - prec, used) : 0;
 	}
 
 	if (neg)
 	{
-		f('-');
+		f(ctx, '-');
 		written++;
 	}
+	fr_put_dec(f, ctx, mag_int, int_digits);
+	written += int_digits;
 
-	/* Print digits MSB first by computing the largest power of 10 <= mag. */
+	if (prec > 0)
 	{
-		unsigned int p = 1;
-		int i;
-		for (i = 1; i < digits; i++)
-			p *= 10;
-		while (p > 0)
+		f(ctx, '.');
+		for (i = 0; i < prec; i++)
 		{
-			f((char)('0' + (mag / p) % 10));
-			written++;
-			if (p == 1)
-				break;
-			p /= 10;
+			int d = fr_frac_digit(&frac);
+			if (i == carry_at)
+				d++;
+			else if (i > carry_at)
+				d = 0;
+			f(ctx, (char)('0' + d));
 		}
+		written += 1 + prec;
 	}
 
 	return written;
@@ -1348,100 +1513,72 @@ int FR_printNumD(int (*f)(char), int n, int pad)
  *
  *   f      : per-character output function. Must not be NULL.
  *   n      : signed fixed-point value at the given radix.
- *   radix  : number of fractional bits in `n`.
+ *   radix  : number of fractional bits in `n`, 0..31.
  *   pad    : minimum field width (including sign and decimal point).
  *   prec   : number of fractional digits to print.
  *
- * Returns the number of characters written on success, -1 if `f` is NULL.
+ * Returns the number of characters written on success, -1 if `f` is NULL
+ * or radix is outside 0..31.
  *
  * Rounding policy: truncates fractional digits beyond `prec` (no rounding).
+ * FR_printNumF_ctx with FR_PRINT_ROUND rounds.
  */
 int FR_printNumF(int (*f)(char), s32 n, int radix, int pad, int prec)
 {
-	unsigned int mag_int;
-	u32 mag_frac;
-	u32 frac_mask;
-	int written = 0, neg = 0;
-	int int_digits = 1;
-	int total;
-	unsigned int t;
+	fr_plain_out o;
 
 	if (!f)
 		return -1;
+	o.f = f;
+	return FR_printNumF_ctx(fr_plain_put, &o, n, radix, pad, prec, 0);
+}
 
-	frac_mask = (radix > 0) ? (((u32)1 << radix) - 1) : 0;
+/***************************************
+ * FR_printNumH_ctx - write an unsigned 32-bit value as hexadecimal.
+ *
+ *   f, ctx     : output function, called as f(ctx, c). f must not be NULL.
+ *   n          : value to print (32 bits on every target).
+ *   digits     : minimum number of hex digits, zero-padded like "%0*x":
+ *                0 or 1 prints no leading zeros, 8 prints all 32 bits.
+ *   showPrefix : if non-zero, prepend "0x".
+ *
+ * Digits are lowercase. Returns the number of characters written, or -1
+ * (nothing written) if f is NULL or digits is too large to count.
+ */
+int FR_printNumH_ctx(int (*f)(void *ctx, char c), void *ctx, u32 n,
+                     int digits, int showPrefix)
+{
+	int written = 0, nd = 8;
 
-	if (n < 0)
+	if (!f || digits > FR_PRINT_INT_MAX - 2)
+		return -1;
+
+	/* Drop leading zero nibbles (keep one), leaving the first digit to
+	 * print in the top nibble of n. */
+	while (nd > 1 && (n >> 28) == 0)
 	{
-		neg = 1;
-		/* Negate as unsigned to avoid INT_MIN overflow. */
-		u32 un = (u32)(-(int64_t)n);
-		mag_int  = (unsigned int)(un >> radix);
-		mag_frac = un & frac_mask;
+		n <<= 4;
+		nd--;
 	}
-	else
-	{
-		mag_int  = (unsigned int)((u32)n >> radix);
-		mag_frac = (u32)n & frac_mask;
-	}
 
-	/* Count integer digits. */
-	t = mag_int;
-	while (t >= 10)
+	if (showPrefix)
 	{
-		t /= 10;
-		int_digits++;
+		f(ctx, '0');
+		f(ctx, 'x');
+		written = 2;
 	}
-
-	/* Total visible width = sign + int + (dot + prec digits if prec>0). */
-	total = int_digits + (neg ? 1 : 0) + ((prec > 0) ? (1 + prec) : 0);
-	while (pad-- > total)
+	for (; digits > nd; digits--)   /* zero padding past the value */
 	{
-		f(' ');
+		f(ctx, '0');
 		written++;
 	}
+	written += nd;
 
-	if (neg)
+	while (nd-- > 0)
 	{
-		f('-');
-		written++;
-	}
-
-	/* Print integer part. */
-	{
-		unsigned int p = 1;
-		int i;
-		for (i = 1; i < int_digits; i++)
-			p *= 10;
-		while (p > 0)
-		{
-			f((char)('0' + (mag_int / p) % 10));
-			written++;
-			if (p == 1)
-				break;
-			p /= 10;
-		}
-	}
-
-	/* Print fractional part. Extract one decimal digit at a time:
-	 * frac' = frac * 10
-	 * digit = frac' >> radix
-	 * frac  = frac' & frac_mask
-	 */
-	if (prec > 0)
-	{
-		f('.');
-		written++;
-		while (prec-- > 0)
-		{
-			u32 scaled;
-			int digit;
-			scaled = (u32)(((uint64_t)mag_frac * 10));
-			digit = (int)(scaled >> radix);
-			mag_frac = scaled & frac_mask;
-			f((char)('0' + (digit % 10)));
-			written++;
-		}
+		int d = (int)(n >> 28);
+		n <<= 4;
+		f(ctx, (char)((d > 9) ? (d - 0xa + 'a') : (d + '0')));
 	}
 
 	return written;
@@ -1454,34 +1591,21 @@ int FR_printNumF(int (*f)(char), s32 n, int radix, int pad, int prec)
  *   n          : integer to print (interpreted as unsigned for the digits).
  *   showPrefix : if non-zero, prepend "0x".
  *
+ * Always prints sizeof(int) * 2 digits (4 on 16-bit-int targets). Use
+ * FR_printNumH_ctx for a 32-bit value on any target, or to drop
+ * leading zeros.
+ *
  * Returns the number of characters written on success, -1 if f is NULL.
  */
 int FR_printNumH(int (*f)(char), int n, int showPrefix)
 {
-	unsigned int u = (unsigned int)n;
-	int written = 0;
-	int x = (int)((sizeof(int) << 1) - 1);
-	int d;
+	fr_plain_out o;
 
 	if (!f)
 		return -1;
-
-	if (showPrefix)
-	{
-		f('0');
-		f('x');
-		written += 2;
-	}
-
-	do
-	{
-		d = (int)((u >> (x << 2)) & 0xf);
-		d = (d > 9) ? (d - 0xa + 'a') : (d + '0');
-		f((char)d);
-		written++;
-	} while (x--);
-
-	return written;
+	o.f = f;
+	return FR_printNumH_ctx(fr_plain_put, &o, (u32)(unsigned int)n,
+	                        (int)(sizeof(int) << 1), showPrefix);
 }
 
 /*=======================================================
@@ -1497,19 +1621,16 @@ int FR_printNumH(int (*f)(char), int n, int showPrefix)
  *   - Up to 9 fractional digits are used (s32 range).
  *   - No malloc, no strtod, no libm.
  *
- * Returns 0 for NULL or empty input.
+ * Returns 0 for NULL or empty input, or for radix > 31 (no s32 value
+ * has more than 31 fractional bits).
  */
 s32 FR_numstr(const char *s, u16 radix)
 {
-    static const FR_PGM s32 pow10[10] = {
-        1L, 10L, 100L, 1000L, 10000L,
-        100000L, 1000000L, 10000000L, 100000000L, 1000000000L
-    };
     u64 int_part = 0, mag;
     s32 frac_part = 0;
     int frac_digits = 0, neg = 0;
 
-    if (!s || !*s) return 0;
+    if (!s || !*s || radix > 31) return 0;
 
     while (*s == ' ' || *s == '\t') s++;          /* skip whitespace */
     if (*s == '-') { neg = 1; s++; }              /* sign            */
@@ -1539,7 +1660,7 @@ s32 FR_numstr(const char *s, u16 radix)
         return neg ? FR_OVERFLOW_NEG : FR_OVERFLOW_POS;
     mag = int_part << radix;
     if (frac_digits > 0)
-        mag += ((u64)frac_part << radix) / (u64)pow10[frac_digits];
+        mag += ((u64)frac_part << radix) / (u64)gFR_POW10[frac_digits];
 
     if (neg)
         return (mag >= 0x80000000u) ? FR_OVERFLOW_NEG : -(s32)mag;

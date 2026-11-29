@@ -2,7 +2,7 @@
 [![CI](https://github.com/deftio/fr_math/actions/workflows/ci.yml/badge.svg)](https://github.com/deftio/fr_math/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/badge/coverage-99%25-brightgreen.svg)](#building-and-testing)
 [![Docs](https://img.shields.io/badge/docs-online-blue.svg)](https://deftio.github.io/fr_math/)
-[![Version](https://img.shields.io/badge/version-2.0.12-blue.svg)](release_notes.md)
+[![Version](https://img.shields.io/badge/version-2.0.13-blue.svg)](release_notes.md)
 [![GitHub](https://img.shields.io/badge/GitHub-repo-181717.svg?logo=github)](https://github.com/deftio/fr_math)
 
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-library-teal.svg)](https://registry.platformio.org/libraries/deftio/fr_math)
@@ -70,7 +70,7 @@ number of fractional bits available.
 | Wave generators | fr_wave_sqr, fr_wave_pwm, fr_wave_tri, fr_wave_saw, fr_wave_tri_morph, fr_wave_noise |
 | Envelope | fr_adsr_init, fr_adsr_trigger, fr_adsr_release, fr_adsr_step |
 | 2D transforms | FR_Matrix2D_CPT (mul, add, sub, det, inv, setrotate, XFormPtI, XFormPtI16) |
-| Formatted output | FR_printNumD, FR_printNumF, FR_printNumH, FR_numstr |
+| Formatted output | FR_printNumD, FR_printNumF, FR_printNumH (each with a _ctx form), FR_numstr |
 
 ### Compiled library size (FR_math.c only, `-Os`)
 
@@ -79,26 +79,26 @@ number of fractional bits available.
 <!-- SIZE_TABLE_START -->
 | Target | Lean | Core | Full |
 |--------|-----:|-----:|-----:|
-| AVR ATmega328P | 9.3 KB | 13.8 KB | 16.8 KB |
-| AVR ATtiny85 | 9.6 KB | 14.4 KB | 17.3 KB |
-| 68HC11 | 13.6 KB | 19.3 KB | 24.0 KB |
-| MSP430 | 8.1 KB | 11.7 KB | 14.2 KB |
-| Cortex-M4 (STM32) | 3.4 KB | 4.8 KB | 6.0 KB |
-| Cortex-M0 (RP2040) | 3.6 KB | 5.0 KB | 6.3 KB |
-| ARM Thumb | 3.6 KB | 5.1 KB | 6.5 KB |
-| Xtensa LX7 (ESP32-S3) | 4.0 KB | 5.6 KB | 6.9 KB |
-| RISC-V rv32 | 4.2 KB | 6.0 KB | 7.4 KB |
-| Xtensa LX106 (ESP8266) | 4.4 KB | 6.3 KB | 8.0 KB |
-| ARM32 | 4.5 KB | 6.3 KB | 8.3 KB |
-| m68k | 4.4 KB | 6.7 KB | 8.4 KB |
-| x86-32 | 5.5 KB | 7.7 KB | 9.9 KB |
-| MIPS32 | 5.8 KB | 8.2 KB | 10.6 KB |
-| PowerPC | 6.0 KB | 8.7 KB | 11.3 KB |
-| TCC x86 | 8.1 KB | 11.9 KB | 15.7 KB |
-| RISC-V rv64 | 4.3 KB | 6.0 KB | 7.5 KB |
-| x86-64 (GCC) | 5.1 KB | 6.9 KB | 8.9 KB |
-| AArch64 (ARM64) | 5.1 KB | 7.3 KB | 9.5 KB |
-| x86-64 (Clang) | 4.8 KB | 7.0 KB | 9.5 KB |
+| AVR ATmega328P | 9.3 KB | 13.8 KB | 17.2 KB |
+| AVR ATtiny85 | 9.6 KB | 14.4 KB | 17.8 KB |
+| 68HC11 | 13.6 KB | 19.3 KB | 24.7 KB |
+| MSP430 | 8.1 KB | 11.7 KB | 14.4 KB |
+| Cortex-M4 (STM32) | 3.4 KB | 4.8 KB | 6.2 KB |
+| Cortex-M0 (RP2040) | 3.6 KB | 5.0 KB | 6.5 KB |
+| ARM Thumb | 3.6 KB | 5.1 KB | 6.8 KB |
+| Xtensa LX7 (ESP32-S3) | 4.0 KB | 5.6 KB | 7.2 KB |
+| RISC-V rv32 | 4.2 KB | 6.0 KB | 7.7 KB |
+| Xtensa LX106 (ESP8266) | 4.4 KB | 6.3 KB | 8.3 KB |
+| ARM32 | 4.5 KB | 6.3 KB | 8.6 KB |
+| m68k | 4.4 KB | 6.7 KB | 8.6 KB |
+| x86-32 | 5.5 KB | 7.7 KB | 10.6 KB |
+| MIPS32 | 5.8 KB | 8.2 KB | 11.1 KB |
+| PowerPC | 6.0 KB | 8.7 KB | 12.1 KB |
+| TCC x86 | 8.1 KB | 11.9 KB | 16.4 KB |
+| RISC-V rv64 | 4.3 KB | 6.0 KB | 7.9 KB |
+| x86-64 (GCC) | 5.1 KB | 6.9 KB | 9.5 KB |
+| AArch64 (ARM64) | 5.1 KB | 7.3 KB | 10.2 KB |
+| x86-64 (Clang) | 4.8 KB | 7.0 KB | 10.2 KB |
 <!-- SIZE_TABLE_END -->
 
 **Lean** (`-DFR_LEAN -DFR_NO_PRINT`): radian trig, inv trig, log/exp, sqrt.  
@@ -126,8 +126,8 @@ for ROM-constrained targets. Define them before including `FR_math.h`
 
 | Define | What it removes | Typical savings |
 | --- | --- | --- |
-| FR_CORE_ONLY | Everything below (print + waves) | ~1.9 KB |
-| FR_NO_PRINT | FR_printNumF, FR_printNumD, FR_printNumH, FR_numstr | ~1.3 KB |
+| FR_CORE_ONLY | Everything below (print + waves) | ~2.5 KB |
+| FR_NO_PRINT | FR_printNumF, FR_printNumD, FR_printNumH (and their _ctx forms), FR_numstr | ~1.8 KB |
 | FR_NO_WAVES | fr_wave_* (6 shapes), fr_adsr_* (ADSR envelope), FR_HZ2BAM_INC | ~0.6 KB |
 
 `FR_CORE_ONLY` is a convenience shorthand that defines both
@@ -175,7 +175,7 @@ make test      # run all tests (unit, every-input sweeps, TDD, 2D)
  * the decimal point, and num_digits says how many digits that is.
  * Think: FR_NUM(3, 14159, 5, 16) means "3.14159" at radix 16.
  */
-s32 pi   = FR_NUM(3, 14159, 5, R);  /* 3.14159 → raw 205886 at r16  */
+s32 pi   = FR_NUM(3, 14159, 5, R);  /* 3.14159 → raw 205887 at r16  */
 s32 half = FR_NUM(0, 5, 1, R);      /* 0.5     → raw 32768           */
 s32 neg  = FR_NUM(-2, 75, 2, R);    /* -2.75   → raw -180224         */
 
@@ -226,7 +226,7 @@ s32 ex    = FR_EXP(I2FR(1, R), R);        /* macro: scales then calls
  */
 int my_putchar(char c) { return putchar(c); }  /* or your UART func */
 
-FR_printNumF(my_putchar, pi, R, 8, 5);    /* prints " 3.14159"      */
+FR_printNumF(my_putchar, pi, R, 8, 5);    /* prints " 3.14158" (truncates) */
 FR_printNumF(my_putchar, neg, R, 8, 2);   /* prints "   -2.75"      */
 FR_printNumD(my_putchar, FR2I(lg, R), 4); /* prints "   9" (integer)*/
 ```

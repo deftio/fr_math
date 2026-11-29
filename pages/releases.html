@@ -21,6 +21,24 @@
 <a href="https://github.com/deftio/fr_math/blob/master/release_notes.md">release_notes.md</a>
 in the repo.</p>
 
+<h2>v2.0.13 &mdash; 2026</h2>
+
+<p>Print-function release (issues #20 and #21). Existing calls print the
+same output as 2.0.12 wherever 2.0.12 was right.</p>
+
+<ul>
+<li><strong>Fixed: wrong digits at radix 29-31</strong> in <code>FR_printNumF</code> (0.9 printed <code>0.0111</code>), and <code>INT_MIN</code> undefined behavior in <code>FR_printNumD</code> where <code>long</code> is 32 bits.</li>
+<li><strong>Fixed on 8/16-bit targets</strong>: <code>FR_printNumF</code> cut integer parts above 65535 to 16 bits (AVR, MSP430, 68HC11).</li>
+<li><strong>Fixed: undefined shifts</strong> for a radix outside 0..31 in <code>FR_printNumF</code> (now returns -1) and above 31 in <code>FR_numstr</code> (now returns 0).</li>
+<li><strong>New <code>_ctx</code> forms</strong>: <code>FR_printNumF_ctx</code>, <code>FR_printNumD_ctx</code> and <code>FR_printNumH_ctx</code> pass a context pointer to the output function, so one function can drive any number of UARTs or consoles without a global. <code>FR_printNumD_ctx</code> takes <code>s32</code> and <code>FR_printNumH_ctx</code> takes <code>u32</code> on every target; hex can drop leading zeros or zero-pad.</li>
+<li><strong>Rounding</strong>: <code>FR_PRINT_ROUND</code> rounds half away from zero at <code>prec</code> digits, still with no buffer.</li>
+<li><strong>No division</strong>: decimal digits are counted out by subtracting powers of ten. A print-only program links 520 bytes smaller on Cortex-M0; the full library grows by about 0.2 KB on Cortex-M4.</li>
+<li><strong>Fuzz testing</strong>: every output is checked against the C library&rsquo;s exact <code>printf</code> at every radix 0..31 (about 237 million checks in <code>make test</code>), and a libFuzzer job runs on every push.</li>
+<li><strong>Release script</strong>: local release gates (sanitizers, shift-overflow checker, cross-compile for about 20 targets) run before validation.</li>
+</ul>
+
+<hr>
+
 <h2>v2.0.12 &mdash; 2026</h2>
 <p>Correctness release: every function was tested on every input at every
 radix 0..16, and every failure found was fixed. No API changes. Results
@@ -432,5 +450,7 @@ every push.</p>
 <footer id="site-footer"></footer>
 
 <script src="assets/site.js"></script>
+<script data-goatcounter="https://deftio.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>
