@@ -30,7 +30,7 @@ CMake build.
 | `make test-exhaustive` | Every function at every radix 0..16 on every input in its domain, against a double reference (part of `make test`, ~20 s). Report: `build/test_exhaustive_report.md`. |
 | `make test-exhaustive-s32` | Adds every one of the 2^32 inputs at radix 16 for the six angle functions (~10 min). |
 | `make test-shift` | Every suite rebuilt with clang and the shift-overflow checker in `tests/ubsan_shift_check.c`. |
-| `make test-print` | The print functions and `FR_numstr` at every radix 0..31 against the C library's exact `printf`: every `s16` value and every `s16` pattern in the top 16 bits, `prec` 0..12 truncated and rounded, then 2,000,000 seeded random cases (part of `make test`, ~15 s). A failure prints its seed: `./build/test_print --seed <seed>`. |
+| `make test-print` | Checks formatting and parsing against reference results at radix 0..31. Sweeps every `s16` value and every `s16` pattern in the top 16 bits, tests truncation and rounding at `prec` 0..12, and runs 2,000,000 seeded random cases (part of `make test`, ~15 s). A failure prints its seed: `./build/test_print --seed <seed>`. |
 | `make test-print-s32` | Adds every one of the 2^32 inputs to `FR_printNumF` at radix 31, truncated and rounded (~30 min). |
 | `make fuzz` | Coverage-guided fuzzing of the print and parse functions with libFuzzer, ASan and UBSan (`FUZZ_TIME=60` seconds by default). Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (`FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang`). |
 | `make coverage` | Build with `-ftest-coverage -fprofile-arcs`, run tests, emit lcov report. |
@@ -72,10 +72,11 @@ updates or release notes.
 
 ### `tools/make_release.sh`
 
-Guided release pipeline. Handles everything from local validation
-through PR, merge, tagging, GitHub Release, and package-registry
-publishing (PlatformIO and ESP-IDF). Each outward-facing step
-pauses for confirmation.
+The script runs local checks, manages the pull request, and tags the
+release after a clean rebuild on `master`. It prompts before pushing,
+merging, and tagging. The tag starts the GitHub Release workflow, which
+creates the release and attempts to publish to PlatformIO and the ESP
+Component Registry.
 
 ```bash
 ./tools/make_release.sh              # full guided release
@@ -83,22 +84,20 @@ pauses for confirmation.
 ./tools/make_release.sh --skip-cross # validation without the Docker gate
 ```
 
-In full mode the pipeline runs 17 steps: extract version, sync
-manifests, strict compile + tests + coverage + badges, cross-compile
-sanity, commit pipeline-generated changes, check git state, push
-branch, open PR, wait for CI, merge PR, switch to master, verify
-on master, tag, wait for GitHub Release, publish to PlatformIO,
-publish to ESP-IDF, done.
+The script checks the version, then runs sanitizers, the shift checker,
+and the Docker cross-build. It rebuilds the library and examples,
+runs tests, coverage, and the accuracy report, and checks any
+installed local cross-compilers. The tracked trig-accuracy example
+needs libfixmath to rebuild.
 
-With `--validate`, only the local validation steps run (steps 1–4)
-— nothing is pushed, tagged, or published.
+Use `--validate` to stop after local checks. Use `--skip-cross` to run
+local validation without the cross-compiles.
 
-See `release_management.md` for the full step-by-step reference.
+See the [release runbook](../release_management.md) for each step.
 
 ## The test suite
 
-Tests live under `tests/` and are split into nine
-binaries to keep compile times low:
+The test sources are in `tests/`. `make test` runs these suites.
 
 | Binary | What it checks |
 | --- | --- |
@@ -111,6 +110,7 @@ binaries to keep compile times low:
 | `test_tdd` | Characterization tests pinned to bit-exact reference values. |
 | `test_arduino_compat` | Arduino build compatibility: compiles the headers as ESP32-style and AVR/USBAPI-style cores would (both include orders), plus type-size checks (issue #11). |
 | `test_exhaustive` | Every input, every radix 0..16, every function, with per-function error budgets; nothing skipped (zero crossings, poles, domain edges, both ends of `s32`). |
+| `test_print` | Print and parse checks across radix 0..31, plus seeded random cases. |
 
 The suite covers **99%** of the library source lines and every
 mathematically reachable branch. The remainder is defensive code
@@ -296,9 +296,9 @@ functions you call are linked.
 
 ## CI
 
-GitHub Actions runs on every push and every PR. The workflow file
-is `.github/workflows/ci.yml`, and it caches nothing: each run starts
-from a clean checkout. Its jobs:
+The CI workflow (`.github/workflows/ci.yml`) runs on pushes to
+`master` or `main` and on pull requests targeting either branch.
+Each run starts from a clean checkout.
 
 | Job | What it does |
 | --- | --- |
@@ -346,10 +346,10 @@ run.
 3. Update `release_notes.md`, `docs/releases.md`, and
    `pages/releases.html` by hand.
 4. Verify `llms.txt` and `agents.md` reflect any API changes.
-5. Commit everything and run `./tools/make_release.sh`. The script
-   handles validation, PR, CI wait, merge, tagging, GitHub Release
-   creation (via `release.yml`), and publishing to PlatformIO and
-   ESP-IDF registries.
+5. Commit the release changes and run `./tools/make_release.sh`.
+   After the script pushes the tag, `release.yml` creates the GitHub
+   Release and attempts to publish to PlatformIO and the ESP Component
+   Registry.
 
 Arduino Library Manager indexes from GitHub tags automatically once
 the library is registered.

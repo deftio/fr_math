@@ -38,10 +38,10 @@ characters).
 - **32-bit values on 16-bit-`int` targets**: `FR_printNumD_ctx` takes
   `s32` and `FR_printNumH_ctx` takes `u32` on every target, and
   `FR_printNumH_ctx` can drop leading zeros or zero-pad to a width.
-- **Fuzz testing**: a new print and parse suite (`tests/test_print.c`,
-  part of `make test`) checks every output against the C library's exact
-  `printf` at every radix 0..31, then runs 2,000,000 seeded random cases.
-  A libFuzzer harness (`make fuzz`) runs on every push in a new CI job.
+- **Print and parse tests** — `make test` checks formatting at every
+  radix from 0 to 31 against C library output, checks parsing against a
+  separate reference, and runs 2,000,000 seeded random cases. CI also
+  runs libFuzzer (`make fuzz`).
 
 ### Upgrading from 2.0.12
 
@@ -98,8 +98,9 @@ application that passes untrusted values to the library could hit them.
   for this release).
 - **`tests/fuzz_print.c`** (`make fuzz`): libFuzzer with ASan and UBSan,
   the same references. 73.7 million runs on the release code found nothing.
-- **CI job `fuzz`**: `make fuzz` for 120 s on every push; a failing input
-  is uploaded as a build artifact.
+- **CI job `fuzz`** — runs `make fuzz` for 120 seconds on pushes to
+  `master` or `main` and on pull requests targeting either branch.
+  A failing input is uploaded as a build artifact.
 - **`tests/test_full_coverage.c`**: `test_cov_print_ctx`, every branch of
   the new print code.
 
@@ -117,9 +118,7 @@ application that passes untrusted values to the library could hit them.
   checks for libfixmath (needed to rebuild the tracked trig-accuracy
   example) before cleaning, and says how to fetch it.
   `scripts/accuracy_report.sh --update` keeps the docs' CRLF line
-  endings, so an unchanged table no longer shows as a change. CI is
-  unchanged by this; the gates catch problems before anything is pushed.
-  Documented in `docs/building.md`.
+  endings. See `docs/building.md` for the local checks and options.
 - **Docs site**: GoatCounter page-view counting on the documentation
   pages (`pages/`).
 

@@ -5,7 +5,7 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Releases — FR_Math</title>
-  <meta name="description" content="FR_Math release history: v2.0.11 CodeQL cleanup, v2.0.10 s16-safe trig crest flag, v2.0.9 Arduino typedef fix, v2.0.8 tangent rewrite, v2.0.0 precision rewrite and new waveforms, v1.02 initial public release.">
+  <meta name="description" content="FR_Math release history. Version 2.0.13 fixes fixed-point printing and adds output callbacks with context.">
   <link rel="stylesheet" href="assets/main.css">
 </head>
 <body>
@@ -33,7 +33,7 @@ same output as 2.0.12 wherever 2.0.12 was right.</p>
 <li><strong>New <code>_ctx</code> forms</strong>: <code>FR_printNumF_ctx</code>, <code>FR_printNumD_ctx</code> and <code>FR_printNumH_ctx</code> pass a context pointer to the output function, so one function can drive any number of UARTs or consoles without a global. <code>FR_printNumD_ctx</code> takes <code>s32</code> and <code>FR_printNumH_ctx</code> takes <code>u32</code> on every target; hex can drop leading zeros or zero-pad.</li>
 <li><strong>Rounding</strong>: <code>FR_PRINT_ROUND</code> rounds half away from zero at <code>prec</code> digits, still with no buffer.</li>
 <li><strong>No division</strong>: decimal digits are counted out by subtracting powers of ten. A print-only program links 520 bytes smaller on Cortex-M0; the full library grows by about 0.2 KB on Cortex-M4.</li>
-<li><strong>Fuzz testing</strong>: every output is checked against the C library&rsquo;s exact <code>printf</code> at every radix 0..31 (about 237 million checks in <code>make test</code>), and a libFuzzer job runs on every push.</li>
+<li><strong>Print and parse tests</strong> &mdash; <code>make test</code> runs about 237 million checks across radix 0..31. CI also runs libFuzzer on pushes to <code>master</code> or <code>main</code> and on pull requests targeting either branch.</li>
 <li><strong>Release script</strong>: local release gates (sanitizers, shift-overflow checker, cross-compile for about 20 targets) run before validation.</li>
 </ul>
 

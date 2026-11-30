@@ -15,7 +15,7 @@ same output as 2.0.12 wherever 2.0.12 was right.
 - **New `_ctx` forms**: `FR_printNumF_ctx`, `FR_printNumD_ctx` and `FR_printNumH_ctx` pass a context pointer to the output function, so one function can drive any number of UARTs or consoles without a global. `FR_printNumD_ctx` takes `s32` and `FR_printNumH_ctx` takes `u32` on every target; hex can drop leading zeros or zero-pad.
 - **Rounding**: `FR_PRINT_ROUND` rounds half away from zero at `prec` digits, still with no buffer.
 - **No division**: decimal digits are counted out by subtracting powers of ten. A print-only program links 520 bytes smaller on Cortex-M0; the full library grows by about 0.2 KB on Cortex-M4.
-- **Fuzz testing**: every output is checked against the C library's exact `printf` at every radix 0..31 (about 237 million checks in `make test`), and a libFuzzer job runs on every push.
+- **Print and parse tests** — `make test` runs about 237 million checks across radix 0..31. CI also runs libFuzzer on pushes to `master` or `main` and on pull requests targeting either branch.
 - **Release script**: local release gates (sanitizers, shift-overflow checker, cross-compile for about 20 targets) run before validation.
 
 ---
