@@ -12,8 +12,9 @@
 # Usage:
 #   bash tools/make_release.sh                 # full guided release
 #   bash tools/make_release.sh --validate      # local validation only
-#   bash tools/make_release.sh --skip-cross    # skip the Docker cross-compile
-#                                              # gate; not for releases
+#   bash tools/make_release.sh --skip-cross    # validation without the Docker
+#                                              # cross-compile gate (implies
+#                                              # --validate; never releases)
 #
 # Safe to re-run after any stop: an existing PR is reused, a PR that was
 # already merged (by this script or on github.com) resumes at "switch to
@@ -310,6 +311,14 @@ do_validate() {
     # without it a tracked example binary can survive a release stale.
     local example_bins
     example_bins=$(list_example_binaries)
+    # trig-accuracy compares against libfixmath and is built only when it
+    # is present (see the makefile's ex-trig-accuracy). Check before
+    # cleaning, so a fresh checkout stops here with a fix rather than
+    # after deleting the tracked binary.
+    if echo "${example_bins}" | grep -qx "examples/trig-accuracy/trig_accuracy" &&
+       [ ! -f compare_lfm/libfixmath/libfixmath/fix16.h ]; then
+        fail "examples/trig-accuracy needs libfixmath to rebuild its tracked binary. Run: git clone https://github.com/PetteriAimonen/libfixmath.git compare_lfm/libfixmath"
+    fi
     run_cmd make clean clean-examples >/dev/null 2>&1
     check_example_binaries cleaned "${example_bins}"
 
@@ -1066,28 +1075,33 @@ VER_PAT=0
 TOTAL_PASSED=0
 OVERALL_PCT=""
 
-case "${1:-}" in
-    --validate)
-        MODE="validate" ;;
-    --skip-cross)
-        SKIP_CROSS=1 ;;
-    --help|-h)
-        echo "Usage: bash tools/make_release.sh [--validate|--skip-cross]"
-        echo ""
-        echo "  (no args)        Full guided release (recommended)"
-        echo "  --validate       Local validation only (build, tests, coverage)"
-        echo "  --skip-cross     Skip the Docker cross-compile gate; not for releases"
-        echo ""
-        exit 0
-        ;;
-    "")
-        MODE="full" ;;
-    *)
-        echo "Unknown option: $1"
-        echo "Run with --help for usage."
-        exit 1
-        ;;
-esac
+for arg in "$@"; do
+    case "$arg" in
+        --validate)
+            MODE="validate" ;;
+        --skip-cross)
+            SKIP_CROSS=1 ;;
+        --help|-h)
+            echo "Usage: bash tools/make_release.sh [--validate] [--skip-cross]"
+            echo ""
+            echo "  (no args)        Full guided release (recommended)"
+            echo "  --validate       Local validation only (build, tests, coverage)"
+            echo "  --skip-cross     Skip the Docker cross-compile gate. Validation"
+            echo "                   only: implies --validate, so it never releases"
+            echo ""
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg"
+            echo "Run with --help for usage."
+            exit 1
+            ;;
+    esac
+done
+# A release always runs every gate: skipping one means validation only.
+if [[ "${SKIP_CROSS}" == "1" ]]; then
+    MODE="validate"
+fi
 
 echo "============================================"
 echo "  FR_Math release pipeline"

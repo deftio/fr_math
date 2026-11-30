@@ -32,7 +32,7 @@
 #include "fr_print_oracle.h"
 
 static long g_fail;
-static long g_checks;
+static long long g_checks;   /* --s32 makes over 2^32 checks */
 
 #define CHECK(expr) do { g_checks++; if (expr) { if (++g_fail > 50) { \
     printf("Too many failures, stopping.\n"); exit(1); } } } while (0)
@@ -530,7 +530,7 @@ int main(int argc, char **argv)
     if (s32_radix >= 0 && s32_radix <= 31)
         test_s32(s32_radix);
 
-    printf("Checks: %ld, failed: %ld\n", g_checks, g_fail);
+    printf("Checks: %lld, failed: %ld\n", g_checks, g_fail);
     if (g_fail) {
         printf("FAIL\n");
         return 1;

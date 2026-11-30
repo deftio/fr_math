@@ -80,7 +80,7 @@ pauses for confirmation.
 ```bash
 ./tools/make_release.sh              # full guided release
 ./tools/make_release.sh --validate   # local validation only
-./tools/make_release.sh --skip-cross # skip cross-compile step
+./tools/make_release.sh --skip-cross # validation without the Docker gate
 ```
 
 In full mode the pipeline runs 17 steps: extract version, sync
@@ -326,8 +326,9 @@ skipped silently.
 
 The 32-bit build is compiled locally but its tests are not run (on an
 Apple Silicon Mac that needs x86 emulation); the `test-32bit` CI job
-runs them. `--skip-cross` skips the Docker gate (for a quick local
-check, not for a release).
+runs them. `--skip-cross` skips the Docker gate for a quick local
+check; it implies `--validate`, so the script stops after validation
+and never releases.
 
 GitHub code scanning (CodeQL) also runs on every push and weekly. To run
 the same queries locally before pushing, use `make codeql` (needs the

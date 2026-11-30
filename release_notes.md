@@ -112,7 +112,12 @@ application that passes untrusted values to the library could hit them.
 - **Release script** (`tools/make_release.sh`): new local release gates
   run before validation: the sanitizers, the shift-overflow checker and
   a Docker cross-compile for about 20 targets. A missing tool fails the
-  gate. `--skip-cross` skips the Docker gate (not for releases). CI is
+  gate. `--skip-cross` skips the Docker gate and implies `--validate`, so
+  it never releases; it can be combined with `--validate`. Validation
+  checks for libfixmath (needed to rebuild the tracked trig-accuracy
+  example) before cleaning, and says how to fetch it.
+  `scripts/accuracy_report.sh --update` keeps the docs' CRLF line
+  endings, so an unchanged table no longer shows as a change. CI is
   unchanged by this; the gates catch problems before anything is pushed.
   Documented in `docs/building.md`.
 - **Docs site**: GoatCounter page-view counting on the documentation

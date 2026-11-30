@@ -79,6 +79,15 @@ fi
 # -----------------------------------------------------------------------
 # 3. Patch markdown files (README.md, docs/README.md)
 # -----------------------------------------------------------------------
+# The doc files use CRLF; the replacement is built with LF. Give the
+# whole file CRLF if it has any, so an update does not mix line endings
+# (and does not show as a change when nothing else changed).
+match_eol() {
+    if grep -q $'\r$' "$1"; then
+        perl -0777 -i -pe 's/\r?\n/\r\n/g' "$1"
+    fi
+}
+
 patch_markdown() {
     local file="$1"
     if [ ! -f "$file" ]; then
@@ -101,6 +110,7 @@ patch_markdown() {
          {${replacement}}s
     " "$file"
 
+    match_eol "$file"
     echo "  patched: $file" >&2
 }
 
@@ -151,6 +161,7 @@ patch_html() {
          {${replacement}}s
     " "$file"
 
+    match_eol "$file"
     echo "  patched: $file" >&2
 }
 
