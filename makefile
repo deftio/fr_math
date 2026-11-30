@@ -66,6 +66,9 @@ help:
 	@echo "  test-exhaustive  Every input in each function's test domain, radix 0..16"
 	@echo "  test-exhaustive-s32  Also every s32 input at radix 16 (angle fns; minutes)"
 	@echo "  test-shift       Run all tests with the shift-overflow checker (clang)"
+	@echo "  test-print       Print/parse functions: every-input sweeps + seeded fuzz (~15 s)"
+	@echo "  test-print-s32   Also every s32 input at radix 31 (~30 min)"
+	@echo "  fuzz             libFuzzer run on the print/parse functions (clang + libFuzzer)"
 	@echo ""
 	@echo "Analysis targets:"
 	@echo "  accuracy         Show accuracy summary table"
@@ -160,7 +163,7 @@ run-examples: examples
 
 # Build and run tests
 .PHONY: test
-test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive
+test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print
 
 # Every-input accuracy tests (tests/test_exhaustive.c): each function is
 # run on every input of its test domain at every radix 0..16 against a
@@ -183,6 +186,42 @@ test-exhaustive-s32: $(BUILD_DIR)/test_exhaustive
 
 $(BUILD_DIR)/test_exhaustive: $(TEST_DIR)/test_exhaustive.c $(SRC_DIR)/FR_math.c $(HEADERS) | dirs
 	$(CC) $(CFLAGS) -O2 $(TEST_DIR)/test_exhaustive.c $(SRC_DIR)/FR_math.c $(LDFLAGS) -o $@
+
+# Print and parse tests (tests/test_print.c): FR_printNumF/D/H, their
+# _ctx forms and FR_numstr against an independent reference (exact libc
+# printf, see tests/fr_print_oracle.h). Every radix 0..31 on every s16
+# value and every s16 pattern in the top 16 bits, prec 0..12 truncated
+# and rounded, then 2,000,000 seeded random cases. -O2, no coverage
+# flags (~15 s). Reproduce a fuzz failure with
+#   ./build/test_print --seed <seed printed with the failure>
+.PHONY: test-print test-print-s32
+test-print: $(BUILD_DIR)/test_print
+	@echo "Running print/parse tests..."
+	@./$(BUILD_DIR)/test_print
+
+test-print-s32: $(BUILD_DIR)/test_print
+	@./$(BUILD_DIR)/test_print --iters 0 --s32 31
+
+$(BUILD_DIR)/test_print: $(TEST_DIR)/test_print.c $(TEST_DIR)/fr_print_oracle.h $(SRC_DIR)/FR_math.c $(HEADERS) | dirs
+	$(CC) $(CFLAGS) -O2 $(TEST_DIR)/test_print.c $(SRC_DIR)/FR_math.c $(LDFLAGS) -o $@
+
+# Coverage-guided fuzzing (tests/fuzz_print.c) with libFuzzer, ASan and
+# UBSan. Needs a clang that ships libFuzzer: any Linux clang (Ubuntu:
+# apt install clang libclang-rt-dev); on macOS Homebrew llvm, e.g.
+#   make fuzz FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang
+# FUZZ_TIME is in seconds. The corpus is kept in build/fuzz_corpus; a
+# failing input is saved as build/fuzz-crash-<hash> (replay it with
+# ./build/fuzz_print <file>).
+FUZZ_CC ?= clang
+FUZZ_TIME ?= 60
+FUZZ_FLAGS = -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize=shift-base \
+             -fno-sanitize-recover=all
+.PHONY: fuzz
+fuzz: dirs
+	$(FUZZ_CC) -I$(SRC_DIR) $(FUZZ_FLAGS) $(TEST_DIR)/fuzz_print.c $(SRC_DIR)/FR_math.c -lm -o $(BUILD_DIR)/fuzz_print
+	@mkdir -p $(BUILD_DIR)/fuzz_corpus
+	./$(BUILD_DIR)/fuzz_print -max_total_time=$(FUZZ_TIME) -print_final_stats=1 \
+	  -artifact_prefix=$(BUILD_DIR)/fuzz- $(BUILD_DIR)/fuzz_corpus
 
 # Shift-overflow check (clang): every suite rebuilt with -fsanitize=shift
 # and the handler in tests/ubsan_shift_check.c, which accepts in-range

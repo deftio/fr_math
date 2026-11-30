@@ -32,8 +32,8 @@
 #ifndef __FR_Math_h__
 #define __FR_Math_h__
 
-#define FR_MATH_VERSION     "2.0.12"
-#define FR_MATH_VERSION_HEX  0x02000C  /* major << 16 | minor << 8 | patch */
+#define FR_MATH_VERSION     "2.0.13"
+#define FR_MATH_VERSION_HEX  0x02000D  /* major << 16 | minor << 8 | patch */
 
 #ifdef FR_CORE_ONLY
 #define FR_NO_PRINT
@@ -542,7 +542,7 @@ static inline s32 fr_pow2_arg_slog2_10(s32 x) {
  * Formatted output and string parsing
  *
  * Define FR_NO_PRINT before including this header to exclude all
- * print/format functions from compilation. This saves ~1.7 KB of ROM
+ * print/format functions from compilation. This saves ~1.8 KB of ROM
  * on targets that don't need human-readable output (e.g. headless
  * sensor nodes, DSP-only firmware).
  *
@@ -551,13 +551,31 @@ static inline s32 fr_pow2_arg_slog2_10(s32 x) {
  */
 #ifndef FR_NO_PRINT
 
-  /* printing family of functions */
+  /* printing family of functions. Each writes one character at a time
+   * through f and returns the number of characters written, or -1 for a
+   * bad argument (f NULL, radix outside 0..31). No buffer, no division. */
   int FR_printNumF(int (*f)(char), s32 n, int radix, int pad, int prec); /* print fixed radix num as floating point e.g.  -12.34" */
   int FR_printNumD(int (*f)(char), int n, int pad);                      /* print decimal number with optional padding e.g. " 12" */
   int FR_printNumH(int (*f)(char), int n, int showPrefix);               /* print num as a hexidecimal e.g. "0x12ab"              */
 
+  /* _ctx forms: the output function also gets a context pointer,
+   * f(ctx, c), so output can go to one UART, socket or console instance
+   * without a global. The forms above are wrappers over these.
+   *   FR_printNumF_ctx: flags FR_PRINT_ROUND rounds half away from zero
+   *                     at prec digits (0 truncates, as FR_printNumF).
+   *   FR_printNumD_ctx: s32 value on every target (16-bit int too).
+   *   FR_printNumH_ctx: u32 value; digits = minimum hex digits,
+   *                     zero-padded (0 drops leading zeros, 8 = all). */
+  #define FR_PRINT_ROUND 1
+  int FR_printNumF_ctx(int (*f)(void *ctx, char c), void *ctx, s32 n, int radix,
+                       int pad, int prec, int flags);
+  int FR_printNumD_ctx(int (*f)(void *ctx, char c), void *ctx, s32 n, int pad);
+  int FR_printNumH_ctx(int (*f)(void *ctx, char c), void *ctx, u32 n,
+                       int digits, int showPrefix);
+
   /* string-to-fixed-point parser (inverse of FR_printNumF); out-of-range
-   * input saturates to FR_OVERFLOW_POS / FR_OVERFLOW_NEG */
+   * input saturates to FR_OVERFLOW_POS / FR_OVERFLOW_NEG. Returns 0 for
+   * NULL or empty input, or for radix > 31. */
   s32 FR_numstr(const char *s, u16 radix);
 
 #endif /* FR_NO_PRINT */

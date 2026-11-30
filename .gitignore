@@ -79,3 +79,6 @@ __pycache__/
 
 
 .compare
+
+# Local scratch (reviews, notes); never part of a release
+/tmp/

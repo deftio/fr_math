@@ -1188,6 +1188,93 @@ int test_cov_pow2_print_numstr() {
     return TEST_PASS;
 }
 
+/* Print functions, issues #20 and #21: every branch of the _ctx forms,
+ * the 32-bit digit split above radix 28, rounding carries, bad
+ * arguments. tests/test_print.c checks every output against printf;
+ * this pins the branches for the coverage report. */
+typedef struct { char b[64]; int n; } cov_buf;
+static int cov_put(void *ctx, char c)
+{
+    cov_buf *s = (cov_buf *)ctx;
+    if (s->n < 63) { s->b[s->n] = c; s->b[s->n + 1] = 0; }
+    s->n++;
+    return -1;   /* ignored by the printers */
+}
+static const char *covF(s32 n, int radix, int pad, int prec, int flags)
+{
+    static cov_buf s;
+    s.n = 0; s.b[0] = 0;
+    if (FR_printNumF_ctx(cov_put, &s, n, radix, pad, prec, flags) != s.n) return "?";
+    return s.b;
+}
+static const char *covD(s32 n, int pad)
+{
+    static cov_buf s;
+    s.n = 0; s.b[0] = 0;
+    if (FR_printNumD_ctx(cov_put, &s, n, pad) != s.n) return "?";
+    return s.b;
+}
+static const char *covH(u32 n, int digits, int prefix)
+{
+    static cov_buf s;
+    s.n = 0; s.b[0] = 0;
+    if (FR_printNumH_ctx(cov_put, &s, n, digits, prefix) != s.n) return "?";
+    return s.b;
+}
+
+int test_cov_print_ctx() {
+    cov_buf s;
+    /* #20: radix 29..31 near 1.0 (32-bit split path) */
+    if (strcmp(covF(483183820, 29, 0, 4, 0), "0.8999")) return TEST_FAIL;
+    if (strcmp(covF(1932735283, 31, 0, 4, 0), "0.8999")) return TEST_FAIL;
+    if (strcmp(covF(1610612736, 31, 0, 4, 0), "0.7500")) return TEST_FAIL;
+    /* #20: INT32_MIN in both printers */
+    if (strcmp(covD((s32)0x80000000, 0), "-2147483648")) return TEST_FAIL;
+    if (strcmp(covF((s32)0x80000000, 31, 0, 2, 0), "-1.00")) return TEST_FAIL;
+    /* rounding: carry into the integer part, carry stopping at a digit
+     * below 9, no carry, tie away from zero, radix 0 (nothing to round) */
+    if (strcmp(covF(654705, 16, 0, 1, FR_PRINT_ROUND), "10.0")) return TEST_FAIL;
+    if (strcmp(covF(-655098, 16, 7, 2, FR_PRINT_ROUND), " -10.00")) return TEST_FAIL;
+    if (strcmp(covF(FR_NUM(1, 2994, 4, 16), 16, 0, 2, FR_PRINT_ROUND), "1.30")) return TEST_FAIL;
+    if (strcmp(covF(FR_NUM(1, 25, 2, 16), 16, 0, 1, FR_PRINT_ROUND), "1.3")) return TEST_FAIL;
+    if (strcmp(covF(-180224, 16, 0, 3, FR_PRINT_ROUND), "-2.750")) return TEST_FAIL;
+    if (strcmp(covF(163840, 16, 0, 0, FR_PRINT_ROUND), "3")) return TEST_FAIL;
+    if (strcmp(covF(-7, 0, 0, 2, FR_PRINT_ROUND), "-7.00")) return TEST_FAIL;
+    if (strcmp(covF(163840, 16, 0, 0, 0), "2")) return TEST_FAIL;
+    /* padding, negative pad / prec */
+    if (strcmp(covF(-180224, 16, 8, 2, 0), "   -2.75")) return TEST_FAIL;
+    if (strcmp(covF(-180224, 16, -5, -1, 0), "-2")) return TEST_FAIL;
+    if (strcmp(covD(-7, 4), "  -7")) return TEST_FAIL;
+    if (strcmp(covD(0, 0), "0")) return TEST_FAIL;
+    /* hex: no leading zeros, zero-padded, more than 8 digits */
+    if (strcmp(covH(0x1234, 0, 1), "0x1234")) return TEST_FAIL;
+    if (strcmp(covH(0, 0, 0), "0")) return TEST_FAIL;
+    if (strcmp(covH(0xab, 10, 0), "00000000ab")) return TEST_FAIL;
+    if (strcmp(covH(0xffffffffu, 2, 0), "ffffffff")) return TEST_FAIL;
+    /* bad arguments: -1, nothing written */
+    s.n = 0;
+    if (FR_printNumF_ctx(NULL, &s, 1, 16, 0, 2, 0) != -1) return TEST_FAIL;
+    if (FR_printNumF_ctx(cov_put, &s, 1, 32, 0, 2, 0) != -1) return TEST_FAIL;
+    if (FR_printNumF_ctx(cov_put, &s, 1, -1, 0, 2, 0) != -1) return TEST_FAIL;
+    if (FR_printNumF_ctx(cov_put, &s, 1, 16, 0, 0x7fffffff, 0) != -1) return TEST_FAIL;
+    if (FR_printNumD_ctx(NULL, &s, 1, 0) != -1) return TEST_FAIL;
+    if (FR_printNumH_ctx(NULL, &s, 1, 0, 0) != -1) return TEST_FAIL;
+    if (FR_printNumH_ctx(cov_put, &s, 1, 0x7fffffff, 0) != -1) return TEST_FAIL;
+    if (s.n != 0) return TEST_FAIL;
+    if (FR_printNumF(NULL, 1, 16, 0, 2) != -1) return TEST_FAIL;
+    if (FR_printNumD(NULL, 1, 0) != -1) return TEST_FAIL;
+    if (FR_printNumH(NULL, 1, 0) != -1) return TEST_FAIL;
+    if (FR_printNumF(cov_sink, 1, 40, 0, 2) != -1) return TEST_FAIL;
+    /* the f(c) forms still print as before */
+    if (FR_printNumD(cov_sink, -42, 5) != 5) return TEST_FAIL;
+    if (FR_printNumH(cov_sink, 0x12ab, 1) != 2 + (int)(sizeof(int) * 2)) return TEST_FAIL;
+    if (FR_printNumF(cov_sink, 205887, 16, 8, 5) != 8) return TEST_FAIL;
+    /* FR_numstr: radix > 31 */
+    if (FR_numstr("1", 32) != 0) return TEST_FAIL;
+    if (FR_numstr("1", 31) != FR_OVERFLOW_POS) return TEST_FAIL;
+    return TEST_PASS;
+}
+
 /* FR_hypot_fast8 with INT32_MIN: |x| = 2^31, the result saturates */
 int test_cov_hypot_intmin() {
     if (FR_hypot_fast8((s32)0x80000000, 100) < 2140000000) return TEST_FAIL;
@@ -1599,6 +1686,7 @@ int main() {
     RUN_TEST(test_cov_invtrig_radix_arms);
     RUN_TEST(test_cov_atan2_radix_arms);
     RUN_TEST(test_cov_pow2_print_numstr);
+    RUN_TEST(test_cov_print_ctx);
     RUN_TEST(test_cov_hypot_intmin);
     RUN_TEST(test_cov_noise_adsr_edges);
 

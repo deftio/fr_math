@@ -122,7 +122,7 @@ so call sites read as intent:
 | `FR2I(x, r)` | `x`: fixed-point at radix `r` | integer | `(x) >> (r)`. Truncates toward **−∞** (C's signed shift). `FR2I(-1, 4) == -1`, not 0. |
 | `FR_INT(x, r)` | `x`: fixed-point at radix `r` | integer | Truncates toward **zero**. `FR_INT(-1, 4) == 0`. Useful when you want C's normal integer-cast behavior. |
 | `FR_NUM(i, f, d, r)` | `i`: integer part; `f`: decimal fraction digits; `d`: number of digits in `f`; `r`: target radix | `s32` at radix `r` | Build a fixed-point literal from decimal. `FR_NUM(12, 34, 2, 10)` is 12.34 at s.10. Rounds toward zero; for round-to-nearest, add half an LSB at the call site. |
-| `FR_numstr(s, r)` | `s`: null-terminated decimal string (e.g. `"3.14159"`); `r`: target radix | `s32` at radix `r` | Runtime string-to-fixed-point parser (inverse of `FR_printNumF`). Handles signs, leading whitespace, and leading-zero fractions like `"0.05"`. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input. Out-of-range values saturate to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` (as `FR_FixMulSat` does); `"-32768"` at radix 16 is exactly `INT32_MIN`. |
+| `FR_numstr(s, r)` | `s`: null-terminated decimal string (e.g. `"3.14159"`); `r`: target radix | `s32` at radix `r` | Runtime string-to-fixed-point parser (inverse of `FR_printNumF`). Handles signs, leading whitespace, and leading-zero fractions like `"0.05"`. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input, or for a radix above 31. Out-of-range values saturate to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` (as `FR_FixMulSat` does); `"-32768"` at radix 16 is exactly `INT32_MIN`. |
 | `FR2D(x, r)` | `x`: fixed-point at radix `r` | `double` | Debug-only: `x / (double)(1 << r)`. Pulls in `libm` — compile it out of release builds. |
 | `D2FR(d, r)` | `d`: `double`; `r`: target radix | `s32` at radix `r` | Debug-only: `(s32)(d * (1 << r))`. Same caveat as above. |
 
@@ -752,15 +752,56 @@ two multiplies per point.
 
 ## Formatted output
 
-| Function | Signature |
-| --- | --- |
-| `FR_printNumD` | Pretty-print an `s32` as signed decimal. |
-| `FR_printNumF` | Pretty-print an `s32` as fixed-point at a given radix (e.g. "3.14159"). |
-| `FR_printNumH` | Pretty-print an `s32` as hex. |
+The printers write one character at a time through a callback you
+supply, so output can go to a UART, an in-memory buffer or `stdout`
+without pulling in `printf`. They use no buffer, no `malloc` and no
+division: each decimal digit is counted out by subtracting a power of
+ten, which matters on cores without a hardware divider (Cortex-M0/M0+,
+AVR, MSP430).
 
-All three take a user-supplied `putc` callback so you
-can direct output at a UART, an in-memory buffer, or
-`stdout` without pulling in `printf`.
+| Function | Prints |
+| --- | --- |
+| `FR_printNumF(f, n, radix, pad, prec)` | Fixed-point `n` at `radix` (0..31) as a decimal, e.g. `"3.14158"`, with `prec` fractional digits, truncated. |
+| `FR_printNumD(f, n, pad)` | `int` as signed decimal, e.g. `"-42"`. |
+| `FR_printNumH(f, n, showPrefix)` | `int` as hex, always `sizeof(int) * 2` digits, e.g. `"0x0003243f"`. |
+| `FR_printNumF_ctx(f, ctx, n, radix, pad, prec, flags)` | As `FR_printNumF`. `flags` = `FR_PRINT_ROUND` rounds half away from zero at `prec` digits; `0` truncates. |
+| `FR_printNumD_ctx(f, ctx, n, pad)` | `s32` as signed decimal: 32 bits on 16-bit-`int` targets too. |
+| `FR_printNumH_ctx(f, ctx, n, digits, showPrefix)` | `u32` as hex with at least `digits` digits, zero-padded like `"%0*x"`: `0` drops leading zeros, `8` prints all 32 bits. |
+
+- **Callbacks.** The first three take `int (*f)(char)`. The `_ctx`
+  forms take `int (*f)(void *ctx, char c)` and pass `ctx` through on
+  every call, so one function can serve any number of UARTs, sockets
+  or console instances without a global. The first three are wrappers
+  over the `_ctx` forms, with unchanged output. The callback's return
+  value is ignored.
+- **Padding.** `pad` is a minimum field width, filled with leading
+  spaces (`"%*d"`); it counts the sign and the decimal point.
+- **Return value.** The number of characters written, or `-1` with
+  nothing written for a bad argument: `f` is `NULL`, `radix` is
+  outside 0..31, or `prec` / `digits` is too large to count in an
+  `int`. A negative `pad`, `prec` or `digits` means none.
+- **Exact digits.** A value at radix `r` has at most `r` fractional
+  decimal digits, and every digit printed is exact; digits past them
+  print as `0`. With `FR_PRINT_ROUND` the output matches
+  `printf("%.*f")` except on exact ties, which round away from zero
+  (printf rounds them to even): 2.5 prints as `"3"` at `prec` 0, and
+  -0.125 as `"-0.13"` at `prec` 2. A round-up can widen the number:
+  9.99 at `prec` 1 prints `"10.0"`.
+
+```c
+/* One output function, many destinations: ctx says which UART. */
+static int uart_putc_ctx(void *ctx, char c)
+{
+    uart_write_byte((uart_t *)ctx, (unsigned char)c); /* your driver */
+    return 0;
+}
+
+s32 pi = FR_NUM(3, 14159, 5, 16);
+FR_printNumF_ctx(uart_putc_ctx, &uart1, pi, 16, 0, 3, FR_PRINT_ROUND); /* "3.142"   */
+FR_printNumF(my_putchar, pi, 16, 0, 3);                                 /* "3.141"   */
+FR_printNumD_ctx(uart_putc_ctx, &uart2, -100000L, 8);                   /* " -100000" */
+FR_printNumH_ctx(uart_putc_ctx, &uart2, 0x2bu, 0, 1);                   /* "0x2b"    */
+```
 
 ## See also
 

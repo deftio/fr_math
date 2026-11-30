@@ -176,7 +176,7 @@ so call sites read as intent:</p>
   <td><code>FR_numstr(s, r)</code></td>
   <td><code>s</code>: null-terminated decimal string (e.g. <code>"3.14159"</code>); <code>r</code>: target radix</td>
   <td><code>s32</code> at radix <code>r</code></td>
-  <td>Runtime string-to-fixed-point parser (inverse of <code>FR_printNumF</code>). Handles signs, leading whitespace, and leading-zero fractions like <code>"0.05"</code>. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input. Out-of-range values saturate to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> (as <code>FR_FixMulSat</code> does); <code>"-32768"</code> at radix 16 is exactly <code>INT32_MIN</code>.</td>
+  <td>Runtime string-to-fixed-point parser (inverse of <code>FR_printNumF</code>). Handles signs, leading whitespace, and leading-zero fractions like <code>"0.05"</code>. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input, or for a radix above 31. Out-of-range values saturate to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> (as <code>FR_FixMulSat</code> does); <code>"-32768"</code> at radix 16 is exactly <code>INT32_MIN</code>.</td>
 </tr>
 <tr>
   <td><code>FR2D(x, r)</code></td>
@@ -1367,20 +1367,62 @@ methods to skip the cross-term multiply-adds when <code>m01</code>
 and <code>m10</code> are both zero (pure scale / translate), saving
 two multiplies per point.</p>
 
-<h2>Formatted output</h2>
+<h2 id="formatted-output">Formatted output</h2>
+
+<p>The printers write one character at a time through a callback you
+supply, so output can go to a UART, an in-memory buffer or <code>stdout</code>
+without pulling in <code>printf</code>. They use no buffer, no <code>malloc</code> and no
+division: each decimal digit is counted out by subtracting a power of
+ten, which matters on cores without a hardware divider (Cortex-M0/M0+,
+AVR, MSP430).</p>
 
 <table>
-<thead><tr><th>Function</th><th>Signature</th></tr></thead>
+<thead><tr><th>Function</th><th>Prints</th></tr></thead>
 <tbody>
-<tr><td><code>FR_printNumD</code></td><td>Pretty-print an <code>s32</code> as signed decimal.</td></tr>
-<tr><td><code>FR_printNumF</code></td><td>Pretty-print an <code>s32</code> as fixed-point at a given radix (e.g. &ldquo;3.14159&rdquo;).</td></tr>
-<tr><td><code>FR_printNumH</code></td><td>Pretty-print an <code>s32</code> as hex.</td></tr>
+<tr><td><code>FR_printNumF(f, n, radix, pad, prec)</code></td><td>Fixed-point <code>n</code> at <code>radix</code> (0..31) as a decimal, e.g. <code>"3.14158"</code>, with <code>prec</code> fractional digits, truncated.</td></tr>
+<tr><td><code>FR_printNumD(f, n, pad)</code></td><td><code>int</code> as signed decimal, e.g. <code>"-42"</code>.</td></tr>
+<tr><td><code>FR_printNumH(f, n, showPrefix)</code></td><td><code>int</code> as hex, always <code>sizeof(int) * 2</code> digits, e.g. <code>"0x0003243f"</code>.</td></tr>
+<tr><td><code>FR_printNumF_ctx(f, ctx, n, radix, pad, prec, flags)</code></td><td>As <code>FR_printNumF</code>. <code>flags</code> = <code>FR_PRINT_ROUND</code> rounds half away from zero at <code>prec</code> digits; <code>0</code> truncates.</td></tr>
+<tr><td><code>FR_printNumD_ctx(f, ctx, n, pad)</code></td><td><code>s32</code> as signed decimal: 32 bits on 16-bit-<code>int</code> targets too.</td></tr>
+<tr><td><code>FR_printNumH_ctx(f, ctx, n, digits, showPrefix)</code></td><td><code>u32</code> as hex with at least <code>digits</code> digits, zero-padded like <code>"%0*x"</code>: <code>0</code> drops leading zeros, <code>8</code> prints all 32 bits.</td></tr>
 </tbody>
 </table>
 
-<p>All three take a user-supplied <code>putc</code> callback so you
-can direct output at a UART, an in-memory buffer, or
-<code>stdout</code> without pulling in <code>printf</code>.</p>
+<ul>
+<li><strong>Callbacks.</strong> The first three take <code>int (*f)(char)</code>. The <code>_ctx</code>
+  forms take <code>int (*f)(void *ctx, char c)</code> and pass <code>ctx</code> through on
+  every call, so one function can serve any number of UARTs, sockets
+  or console instances without a global. The first three are wrappers
+  over the <code>_ctx</code> forms, with unchanged output. The callback&rsquo;s return
+  value is ignored.</li>
+<li><strong>Padding.</strong> <code>pad</code> is a minimum field width, filled with leading
+  spaces (<code>"%*d"</code>); it counts the sign and the decimal point.</li>
+<li><strong>Return value.</strong> The number of characters written, or <code>-1</code> with
+  nothing written for a bad argument: <code>f</code> is <code>NULL</code>, <code>radix</code> is
+  outside 0..31, or <code>prec</code> / <code>digits</code> is too large to count in an
+  <code>int</code>. A negative <code>pad</code>, <code>prec</code> or <code>digits</code> means none.</li>
+<li><strong>Exact digits.</strong> A value at radix <code>r</code> has at most <code>r</code> fractional
+  decimal digits, and every digit printed is exact; digits past them
+  print as <code>0</code>. With <code>FR_PRINT_ROUND</code> the output matches
+  <code>printf("%.*f")</code> except on exact ties, which round away from zero
+  (printf rounds them to even): 2.5 prints as <code>"3"</code> at <code>prec</code> 0, and
+  -0.125 as <code>"-0.13"</code> at <code>prec</code> 2. A round-up can widen the number:
+  9.99 at <code>prec</code> 1 prints <code>"10.0"</code>.</li>
+</ul>
+
+<pre><code>/* One output function, many destinations: ctx says which UART. */
+static int uart_putc_ctx(void *ctx, char c)
+{
+    uart_write_byte((uart_t *)ctx, (unsigned char)c); /* your driver */
+    return 0;
+}
+
+s32 pi = FR_NUM(3, 14159, 5, 16);
+FR_printNumF_ctx(uart_putc_ctx, &amp;uart1, pi, 16, 0, 3, FR_PRINT_ROUND); /* "3.142"   */
+FR_printNumF(my_putchar, pi, 16, 0, 3);                                 /* "3.141"   */
+FR_printNumD_ctx(uart_putc_ctx, &amp;uart2, -100000L, 8);                   /* " -100000" */
+FR_printNumH_ctx(uart_putc_ctx, &amp;uart2, 0x2bu, 0, 1);                   /* "0x2b"    */
+</code></pre>
 
 <h2>See also</h2>
 
@@ -1401,5 +1443,7 @@ can direct output at a UART, an in-memory buffer, or
 <footer id="site-footer"></footer>
 
 <script src="../assets/site.js"></script>
+<script data-goatcounter="https://deftio.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>

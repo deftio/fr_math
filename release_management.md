@@ -144,67 +144,60 @@ and prints `All files already at X.Y.Z. Nothing to do.`
 
 ### `tools/make_release.sh` — guided release pipeline
 
-End-to-end release automation. Walks through local validation, PR
-creation, CI wait, merge, tagging, and package-registry publishing.
-Each step pauses for confirmation before anything visible to others.
-Exit status is 0 only if every step passes.
+The script checks the release locally, manages the pull request, and
+tags the release. It prompts before pushing, merging, and tagging.
 
-Steps (full mode):
+#### Full release
 
 1. **Extract version** — reads `FR_MATH_VERSION_HEX` from `src/FR_math.h`.
 2. **Sync manifests** — runs `sync_version.sh --check`; auto-syncs if
    drift is detected and stages the changes.
-3. **Local validation** — clean build (`make clean clean-examples`, so
-   every tracked example binary is rebuilt, not just ones whose
-   timestamps are stale), strict compile
-   (`-Wall -Wextra -Werror -Wshadow`), `make test`, coverage report,
-   README badge update, and host size report. Aborts on any warning
-   or test failure. Fails if any tracked example binary is not removed
-   by `clean-examples` or not rebuilt by `examples` (a new example not
-   wired into the makefile).
-4. **Cross-compile sanity** — tries `arm-none-eabi-gcc`,
-   `riscv64-unknown-elf-gcc`, and `arm-linux-gnueabi-gcc`. Missing
-   toolchains are silently skipped. `--skip-cross` disables this step.
-5. **Commit pipeline-generated changes** — if only known files are dirty
+3. **Local release gates** — runs the tests with ASan and UBSan, runs
+   `make test-shift`, and cross-compiles the library for 20 targets.
+   These checks require clang, Docker, and the `xelp-crossbuild:latest`
+   image.
+4. **Local validation** — cleans and rebuilds the library and examples
+   with strict warnings, runs `make test` and coverage, reports host
+   sizes, and updates the README badges and accuracy tables. Install
+   libfixmath to rebuild the tracked trig-accuracy example.
+5. **Local cross-compiler check** — tries any installed version of
+   `arm-none-eabi-gcc`, `riscv64-unknown-elf-gcc`, or `arm-linux-gnueabi-gcc`.
+6. **Commit pipeline-generated changes** — if only known files are dirty
    (README.md badges, version-synced manifests, accuracy tables in
    `docs/README.md` / `pages/index.html`, and rebuilt example binaries,
    which embed the version string), prompts to commit them.
    If unexpected files are dirty, stops with an error.
-6. **Check git state** — identifies the current branch, checks whether
-   the tag already exists, and verifies the working tree is clean.
-7. **Push branch** — syncs with `origin/master`, pushes the feature
-   branch (skipped if already on master).
-8. **Open PR** — creates a PR via `gh pr create` (or reuses an
-   existing one).
-9. **Wait for CI** — polls `gh pr checks` every 30 s until all checks
-   pass (or fails immediately on a red check).
-10. **Merge PR** — enables auto-merge (squash) via `gh pr merge --auto`.
-11. **Switch to master** — waits for the merge to land, then checks out
-    master and pulls.
-12. **Verify on master** — clean rebuild of library, examples and tests
-    on the merged master. Refuses to tag if the rebuild changes any
-    tracked file (master must match its own build).
-13. **Tag and push** — creates an annotated tag `vX.Y.Z` and pushes it,
-    triggering the `release.yml` workflow.
-14. **Wait for GitHub Release** — polls until `release.yml` creates the
-    GitHub Release (or reports a failure with recovery instructions).
-15. **Publish to PlatformIO** — `pio pkg publish . --no-interactive`
-    (skipped if `pio` is not installed or version already published).
-16. **Publish to ESP-IDF** — `compote component upload --name fr_math
-    --namespace deftio` (skipped if `compote` is not installed).
-17. **Done** — prints a summary with links and an Arduino reminder.
+7. **Check Git state** — identifies the branch, checks for an existing
+   tag, and verifies the working tree is clean.
+8. **Push branch** — syncs with `origin/master` and pushes the feature
+   branch.
+9. **Open PR** — creates or reuses a pull request.
+10. **Wait for CI** — waits for the required checks to pass.
+11. **Merge PR** — prompts to squash-merge once GitHub reports the PR is
+    ready.
+12. **Switch to master** — checks out `master` and pulls the merge.
+13. **Verify on master** — rebuilds the library and examples and runs
+    the tests. The rebuild must leave tracked files unchanged.
+14. **Tag and push** — pushes an annotated `vX.Y.Z` tag, which starts
+    the `release.yml` workflow.
+15. **Wait for GitHub Release** — waits for the workflow to create the
+    release, then prints its link.
 
-All output is tee'd to `release-logs/release-<timestamp>.log` (outside
-`build/`, which step 3 wipes).
+The workflow attempts to publish to PlatformIO and the ESP Component
+Registry after it creates the GitHub Release. Check the workflow run
+for the result of each upload. Arduino Library Manager indexes the
+GitHub tag.
 
-With `--validate`, only steps 1–4 run (local validation only — nothing
-is pushed, tagged, or published).
+The script saves its output to `release-logs/release-<timestamp>.log`.
+Use `--validate` to stop after the local checks in steps 1–5.
+`--skip-cross` also stops after local validation and skips both
+cross-compile checks.
 
 | Invocation | Effect |
 | --- | --- |
 | `./tools/make_release.sh` | Full guided release (recommended) |
-| `./tools/make_release.sh --validate` | Local validation only (steps 1–4) |
-| `./tools/make_release.sh --skip-cross` | Skip cross-compile step (faster on machines without cross toolchains) |
+| `./tools/make_release.sh --validate` | Run local checks only |
+| `./tools/make_release.sh --skip-cross` | Run local checks without cross-compiling. Implies `--validate`. |
 | `./tools/make_release.sh --help` | Print usage |
 
 ---
@@ -237,6 +230,9 @@ invoked individually.
 | `make test-full` | `build/test_full` | `tests/test_full_coverage.c` |
 | `make test-2d-complete` | `build/test_2d_complete` | `tests/test_2d_complete.cpp` |
 | `make test-tdd` | `build/test_tdd` | `tests/test_tdd.cpp` — characterisation suite; report written to `build/test_tdd_report.md` |
+| `make test-arduino-compat` | `build/test_arduino_compat` | `tests/test_arduino_compat.c` |
+| `make test-exhaustive` | `build/test_exhaustive` | `tests/test_exhaustive.c` |
+| `make test-print` | `build/test_print` | `tests/test_print.c` |
 
 ### Coverage
 

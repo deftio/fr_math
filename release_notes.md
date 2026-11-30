@@ -1,5 +1,158 @@
 # FR_Math Release Notes
 
+## Version 2.0.13 (2026)
+
+Print-function release, from issues #20 and #21. Two bugs in the print
+functions are fixed, plus two more found while fixing them, and the
+printers gain context-pointer callbacks, rounding and division-free
+digits. Existing calls compile unchanged and print exactly what 2.0.12
+printed wherever 2.0.12 was right (checked over 877 million output
+characters).
+
+### Highlights
+
+- **`FR_printNumF` printed wrong digits at radix 29-31** (#20): 0.9 at
+  radix 31 printed `0.0111`. Each fraction digit multiplied by 10 in 64
+  bits and then cut the product back to 32. The digit step now stays in
+  32 bits with no 64-bit multiply, and every digit is exact at every
+  radix.
+- **`INT_MIN` was undefined behavior in `FR_printNumD`** (#20) wherever
+  `long` is 32 bits (32-bit ARM, ESP32, RISC-V, Windows x64):
+  `-(long)n` overflowed. Both printers now negate in unsigned
+  arithmetic.
+- **New `_ctx` forms** (#21): `FR_printNumF_ctx`, `FR_printNumD_ctx` and
+  `FR_printNumH_ctx` take `int (*f)(void *ctx, char c)` and a context
+  pointer, so one output function can serve any number of UARTs,
+  sockets or console instances without a global. The original functions
+  are now thin wrappers over them.
+- **Rounding** (#21): `FR_printNumF_ctx(..., FR_PRINT_ROUND)` rounds half
+  away from zero at `prec` digits, matching `printf("%.*f")` except on
+  exact ties (printf rounds those to even). It still streams with no
+  buffer: 9.99 at `prec` 1 prints `10.0`. `FR_printNumF` still
+  truncates.
+- **Division-free decimal output** (#21): digits are counted out by
+  subtracting powers of ten from a table now shared with `FR_numstr`,
+  at most 9 compares and subtracts per digit. The old loops made about
+  three library division calls per digit on cores without a hardware
+  divider (Cortex-M0/M0+, AVR, MSP430, 8051).
+- **32-bit values on 16-bit-`int` targets**: `FR_printNumD_ctx` takes
+  `s32` and `FR_printNumH_ctx` takes `u32` on every target, and
+  `FR_printNumH_ctx` can drop leading zeros or zero-pad to a width.
+- **Print and parse tests** — `make test` checks formatting at every
+  radix from 0 to 31 against C library output, checks parsing against a
+  separate reference, and runs 2,000,000 seeded random cases. CI also
+  runs libFuzzer (`make fuzz`).
+
+### Upgrading from 2.0.12
+
+No source changes are needed. `FR_printNumF`, `FR_printNumD` and
+`FR_printNumH` print byte-identical output to 2.0.12 for every input
+where 2.0.12 was correct: every radix 0..28, `prec` 0..12 and pad 0..7
+on every s16 value and every s16 pattern in the top 16 bits, plus
+`FR_printNumD` and `FR_printNumH` on every s16 value and its 32-bit
+spread (877,572,758 characters, same hash). The intended differences:
+
+- **`FR_printNumF` at radix 29-31**: correct digits (they were wrong).
+- **`FR_printNumF` on 16-bit-`int` targets** (AVR, MSP430, 68HC11): an
+  integer part above 65535 prints correctly. It was cut to 16 bits, so
+  `FR_printNumF(f, 100000, 0, 0, 0)` printed `34464`.
+- **`FR_printNumF` with radix outside 0..31** returns -1 and prints
+  nothing. It shifted by an out-of-range count (undefined behavior).
+- **`FR_numstr` with radix above 31** returns 0. It shifted a 64-bit
+  value by up to 65535 bits (undefined behavior).
+
+### Security-relevant fixes
+
+None is reachable through a network interface by itself, but an
+application that passes untrusted values to the library could hit them.
+
+- **Undefined behavior**: signed overflow negating `INT_MIN` in
+  `FR_printNumD` where `long` is 32 bits (#20, CWE-190); shifts by an
+  out-of-range count in `FR_printNumF` (radix outside 0..31) and
+  `FR_numstr` (radix above 31) (CWE-1335).
+- **Wrong output**: `FR_printNumF` digits at radix 29-31 (#20) and the
+  16-bit truncation of the integer part on 8/16-bit targets.
+
+### Added
+
+- **`FR_printNumF_ctx(f, ctx, n, radix, pad, prec, flags)`**: as
+  `FR_printNumF`, with a context pointer and `flags` (`FR_PRINT_ROUND`
+  rounds; other bits are ignored).
+- **`FR_printNumD_ctx(f, ctx, n, pad)`**: `s32` decimal on every target.
+- **`FR_printNumH_ctx(f, ctx, n, digits, showPrefix)`**: `u32` hex with at
+  least `digits` digits, zero-padded like `"%0*x"`; 0 drops leading
+  zeros, 8 prints all 32 bits.
+- **`FR_PRINT_ROUND`**: flag for `FR_printNumF_ctx`.
+- **`tests/test_print.c`** (`make test-print`, part of `make test`,
+  ~15 s): known cases including the #20 reproductions; `FR_printNumF` at
+  every radix 0..31 on every s16 value and every s16 pattern in the top
+  16 bits (with the low half zero, all ones and mixed), at `prec` 0..12
+  truncated and rounded plus all 40 digits; `FR_printNumD` and
+  `FR_printNumH` on every s16 value at every pad and digit count; bad
+  arguments; `FR_numstr` edge strings and round trips; then 2,000,000
+  seeded random cases biased toward edges, exact ties, runs of 9s and
+  mangled strings. About 237 million checks, all against references
+  that share no code with the library (`tests/fr_print_oracle.h`). A
+  failure prints its seed for replay. `make test-print-s32` adds every
+  one of the 2^32 inputs at radix 31 (~30 min; 8.8 billion checks passed
+  for this release).
+- **`tests/fuzz_print.c`** (`make fuzz`): libFuzzer with ASan and UBSan,
+  the same references. 73.7 million runs on the release code found nothing.
+- **CI job `fuzz`** — runs `make fuzz` for 120 seconds on pushes to
+  `master` or `main` and on pull requests targeting either branch.
+  A failing input is uploaded as a build artifact.
+- **`tests/test_full_coverage.c`**: `test_cov_print_ctx`, every branch of
+  the new print code.
+
+### Changed
+
+- **`FR_printNumF`, `FR_printNumD`, `FR_printNumH`** are wrappers over the
+  `_ctx` forms. `FR_printNumD_ctx` is `FR_printNumF_ctx` at radix 0, so
+  there is one digit routine.
+- **`FR_numstr`** uses the shared `gFR_POW10` table (in flash on AVR).
+- **Release script** (`tools/make_release.sh`): new local release gates
+  run before validation: the sanitizers, the shift-overflow checker and
+  a Docker cross-compile for about 20 targets. A missing tool fails the
+  gate. `--skip-cross` skips the Docker gate and implies `--validate`, so
+  it never releases; it can be combined with `--validate`. Validation
+  checks for libfixmath (needed to rebuild the tracked trig-accuracy
+  example) before cleaning, and says how to fetch it.
+  `scripts/accuracy_report.sh --update` keeps the docs' CRLF line
+  endings. See `docs/building.md` for the local checks and options.
+- **Docs site**: GoatCounter page-view counting on the documentation
+  pages (`pages/`).
+
+### Code size
+
+The `.text` of `FR_math.c` with everything in grows by 212 bytes on
+Cortex-M4 (6,184 to 6,396), 422 on ATmega328P (17,218 to 17,640) and 550
+on x86-64. That covers the three `_ctx` functions, rounding and the
+32-bit digit step. A program that uses only the printers links 520
+bytes smaller on Cortex-M0 (1,328 to 808), because it no longer pulls in
+the library division routines, and 372 bytes larger on ATmega328P
+(1,282 to 1,654), where the old code printed in 16-bit arithmetic (the
+cause of the truncation bug). `FR_NO_PRINT` now saves about 1.8 KB on
+x86-64 (was 1.3 KB) and 1.0 KB on Cortex-M4. Lean and Core builds are
+unchanged.
+
+### Docs
+
+- API reference: the formatted-output section now lists all six
+  printers with their callbacks, padding, return value, bad-argument
+  rules, rounding and an example.
+- Getting started, README (and its mirrors), `llms.txt`, `agents.md`,
+  `keywords.txt`, `CONTRIBUTING.md`, `SECURITY.md` and the building guide
+  cover the new functions, tests, CI job and sizes.
+
+### Contributors
+
+- Issues #20 and #21 were filed by the maintainer while designing
+  number output for xelp.
+- The fixes, the `_ctx` API, rounding, the division-free printers, the
+  print test suite and its references, the libFuzzer harness and CI job,
+  the size measurements and the documentation updates were made with
+  Claude Code (Anthropic).
+
 ## Version 2.0.12 (2026)
 
 Correctness and performance release. Every function was tested on every

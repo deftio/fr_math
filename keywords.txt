@@ -32,6 +32,9 @@ FR_hypot_fast8	KEYWORD2
 FR_printNumF	KEYWORD2
 FR_printNumD	KEYWORD2
 FR_printNumH	KEYWORD2
+FR_printNumF_ctx	KEYWORD2
+FR_printNumD_ctx	KEYWORD2
+FR_printNumH_ctx	KEYWORD2
 FR_numstr	KEYWORD2
 fr_cos_bam	KEYWORD2
 fr_sin_bam	KEYWORD2
@@ -54,6 +57,7 @@ fr_adsr_step	KEYWORD2
 # Macros (LITERAL1)
 #######################################
 I2FR	LITERAL1
+FR_PRINT_ROUND	LITERAL1
 FR2I	LITERAL1
 FR_NUM	LITERAL1
 FR_INT	LITERAL1

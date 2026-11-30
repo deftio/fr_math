@@ -156,6 +156,12 @@ it once per output character. Point that callback at a UART transmit
 register, an LCD driver, a ring buffer &mdash; whatever the platform
 provides.</p>
 
+<p>Each also has a <code>_ctx</code> form (<code>FR_printNumF_ctx</code> and so on) whose
+callback gets a context pointer, <code>int (*f)(void *ctx, char c)</code>, so
+one function can drive several UARTs or consoles without a global.
+<code>FR_printNumF_ctx</code> can also round instead of truncating
+(<code>FR_PRINT_ROUND</code>). See <a href="api-reference.html#formatted-output">Formatted output</a>.</p>
+
 <p>Save this as <code>hello_embedded.c</code>:</p>
 
 <pre><code class="language-c">/* hello_embedded.c &mdash; FR_Math on bare metal, no printf, no float. */
@@ -342,5 +348,7 @@ cross-compilation, and CI.</p>
 <footer id="site-footer"></footer>
 
 <script src="../assets/site.js"></script>
+<script data-goatcounter="https://deftio.goatcounter.com/count"
+        async src="//gc.zgo.at/count.js"></script>
 </body>
 </html>

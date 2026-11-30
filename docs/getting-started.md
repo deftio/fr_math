@@ -129,6 +129,12 @@ per output character. Point that callback at a UART transmit
 register, an LCD driver, a ring buffer — whatever the platform
 provides.
 
+Each also has a `_ctx` form (`FR_printNumF_ctx` and so on) whose
+callback gets a context pointer, `int (*f)(void *ctx, char c)`, so
+one function can drive several UARTs or consoles without a global.
+`FR_printNumF_ctx` can also round instead of truncating
+(`FR_PRINT_ROUND`). See [Formatted output](api-reference.md#formatted-output).
+
 Save this as `hello_embedded.c`:
 
 ```c

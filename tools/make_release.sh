@@ -12,7 +12,9 @@
 # Usage:
 #   bash tools/make_release.sh                 # full guided release
 #   bash tools/make_release.sh --validate      # local validation only
-#   bash tools/make_release.sh --skip-cross    # skip cross-compile step
+#   bash tools/make_release.sh --skip-cross    # validation without the Docker
+#                                              # cross-compile gate (implies
+#                                              # --validate; never releases)
 #
 # Safe to re-run after any stop: an existing PR is reused, a PR that was
 # already merged (by this script or on github.com) resumes at "switch to
@@ -309,6 +311,14 @@ do_validate() {
     # without it a tracked example binary can survive a release stale.
     local example_bins
     example_bins=$(list_example_binaries)
+    # trig-accuracy compares against libfixmath and is built only when it
+    # is present (see the makefile's ex-trig-accuracy). Check before
+    # cleaning, so a fresh checkout stops here with a fix rather than
+    # after deleting the tracked binary.
+    if echo "${example_bins}" | grep -qx "examples/trig-accuracy/trig_accuracy" &&
+       [ ! -f compare_lfm/libfixmath/libfixmath/fix16.h ]; then
+        fail "examples/trig-accuracy needs libfixmath to rebuild its tracked binary. Run: git clone https://github.com/PetteriAimonen/libfixmath.git compare_lfm/libfixmath"
+    fi
     run_cmd make clean clean-examples >/dev/null 2>&1
     check_example_binaries cleaned "${example_bins}"
 
@@ -376,6 +386,78 @@ do_validate() {
     echo "  --- Accuracy table ---"
     bash "${PROJECT_ROOT}/scripts/accuracy_report.sh" --update
     pass "Accuracy table updated in README + docs."
+}
+
+# -----------------------------------------------------------------------
+# Local release gates (run before do_validate)
+# -----------------------------------------------------------------------
+# The sanitizers and the shift-overflow checker (which CI also runs), plus
+# cross-compiles for about 20 targets (CI builds only ARM and RISC-V),
+# so problems show up before anything is pushed. The 32-bit suite is
+# compiled but not run here (an Apple Silicon host needs x86 emulation);
+# CI's test-32bit job runs it. They run before do_validate because they rebuild the
+# tree with special flags; do_validate then starts from `make clean
+# clean-examples`, so nothing built here is committed. A missing tool
+# fails the gate: it is never skipped silently. --skip-cross skips the
+# Docker (cross-compile) gate only.
+
+SAN_FLAGS="-fsanitize=address,undefined -fno-sanitize=shift-base -fno-sanitize-recover=all -g"
+
+do_local_gates() {
+    step_header "Local release gates (sanitizers, shift check, cross-compile)"
+    mkdir -p release-logs
+    local log
+
+    command -v clang >/dev/null 2>&1 || fail "clang not found; needed for the sanitizer and shift-overflow gates."
+
+    echo "  --- Sanitizers (ASan + UBSan, clang) ---"
+    log="release-logs/gate-sanitizers.log"
+    echo "  \$ CC=clang CFLAGS=\"$SAN_FLAGS\" make test   (log: $log)"
+    if ! { make clean >/dev/null 2>&1 &&
+           CC=clang CXX=clang++ CFLAGS="$SAN_FLAGS" CXXFLAGS="$SAN_FLAGS" make test >"$log" 2>&1; }; then
+        tail -30 "$log"
+        fail "Sanitizer gate failed (see $log)."
+    fi
+    if grep -E "Failed: [1-9]|runtime error|ERROR: AddressSanitizer" "$log" >/dev/null; then
+        grep -E "Failed: [1-9]|runtime error|ERROR: AddressSanitizer" "$log" | head -10
+        fail "Sanitizer gate reported problems (see $log)."
+    fi
+    pass "Sanitizers: clean."
+
+    echo ""
+    echo "  --- Shift-overflow checker ---"
+    log="release-logs/gate-shift.log"
+    echo "  \$ make test-shift   (log: $log)"
+    if ! make test-shift >"$log" 2>&1; then
+        tail -30 "$log"
+        fail "Shift-overflow gate failed (see $log)."
+    fi
+    pass "Shift-overflow checker: clean."
+    make clean >/dev/null 2>&1
+
+    if [[ "${SKIP_CROSS}" == "1" ]]; then
+        echo ""
+        echo "  Cross-compile gate skipped (--skip-cross). Do not release like this."
+        return 0
+    fi
+
+    command -v docker >/dev/null 2>&1 || fail "docker not found; needed for the cross-compile gate (or pass --skip-cross for a quick local check)."
+    docker info >/dev/null 2>&1 || fail "Docker is not running; start it (or pass --skip-cross for a quick local check)."
+
+    echo ""
+    echo "  --- Cross-compile (scripts/crossbuild_sizes.sh) ---"
+    log="release-logs/gate-cross.log"
+    echo "  \$ scripts/crossbuild_sizes.sh   (log: $log)"
+    if ! bash "${PROJECT_ROOT}/scripts/crossbuild_sizes.sh" >"$log" 2>&1; then
+        tail -20 "$log"
+        fail "Cross-compile gate failed (see $log)."
+    fi
+    # crossbuild_sizes.sh records a failed compile as FAIL in the CSV.
+    if grep -q FAIL build/sizes.csv; then
+        grep FAIL build/sizes.csv | sed 's/^/    /'
+        fail "Cross-compile gate: some targets failed to compile."
+    fi
+    pass "Cross-compile: $(($(grep -c , build/sizes.csv) - 1)) targets, all build variants compile."
 }
 
 # -----------------------------------------------------------------------
@@ -993,28 +1075,33 @@ VER_PAT=0
 TOTAL_PASSED=0
 OVERALL_PCT=""
 
-case "${1:-}" in
-    --validate)
-        MODE="validate" ;;
-    --skip-cross)
-        SKIP_CROSS=1 ;;
-    --help|-h)
-        echo "Usage: bash tools/make_release.sh [--validate|--skip-cross]"
-        echo ""
-        echo "  (no args)        Full guided release (recommended)"
-        echo "  --validate       Local validation only (build, tests, coverage)"
-        echo "  --skip-cross     Skip cross-compile sanity check"
-        echo ""
-        exit 0
-        ;;
-    "")
-        MODE="full" ;;
-    *)
-        echo "Unknown option: $1"
-        echo "Run with --help for usage."
-        exit 1
-        ;;
-esac
+for arg in "$@"; do
+    case "$arg" in
+        --validate)
+            MODE="validate" ;;
+        --skip-cross)
+            SKIP_CROSS=1 ;;
+        --help|-h)
+            echo "Usage: bash tools/make_release.sh [--validate] [--skip-cross]"
+            echo ""
+            echo "  (no args)        Full guided release (recommended)"
+            echo "  --validate       Local validation only (build, tests, coverage)"
+            echo "  --skip-cross     Skip the Docker cross-compile gate. Validation"
+            echo "                   only: implies --validate, so it never releases"
+            echo ""
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg"
+            echo "Run with --help for usage."
+            exit 1
+            ;;
+    esac
+done
+# A release always runs every gate: skipping one means validation only.
+if [[ "${SKIP_CROSS}" == "1" ]]; then
+    MODE="validate"
+fi
 
 echo "============================================"
 echo "  FR_Math release pipeline"
@@ -1024,6 +1111,7 @@ echo "============================================"
 # -- Always run --
 do_extract_version
 do_sync_version
+do_local_gates
 do_validate
 do_cross_compile
 
