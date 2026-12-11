@@ -514,21 +514,23 @@ static int64_t sat64(int64_t v) {
     return v;
 }
 
-/* Reference matching FR_FixMuls's intended contract:
- * Take absolute values, compute (|x|*|y|) >> 16, re-apply sign. */
+/* Reference for fr_mul(x, y, 16) / fr_mul_sat(x, y, 16) (2.1.0): take
+ * absolute values, round |x|*|y| / 2^16 to nearest with ties away from
+ * zero, re-apply the sign. */
 static int64_t fixmuls_ref(s32 x, s32 y) {
     int sign = ((x < 0) != (y < 0));
     int64_t ax = (x < 0) ? -(int64_t)x : (int64_t)x;
     int64_t ay = (y < 0) ? -(int64_t)y : (int64_t)y;
-    int64_t mag = (ax * ay) >> 16;
+    int64_t mag = (ax * ay + 0x8000) >> 16;
     return sign ? -mag : mag;
 }
 
-/* Reference matching FR_FixMulSat's *intended* contract:
- * (x*y) >> 16, then saturate to s32 range, with sign. */
+/* fr_mul_sat clamps to [INT32_MIN, INT32_MAX]. */
 static int64_t fixmulsat_ref(s32 x, s32 y) {
     int64_t v = fixmuls_ref(x, y);
-    return sat64(v);
+    if (v >  (int64_t)0x7fffffff) return  (int64_t)0x7fffffff;
+    if (v < -(int64_t)0x7fffffff - 1) return -(int64_t)0x7fffffff - 1;
+    return v;
 }
 
 static void section_arithmetic(void) {
@@ -545,13 +547,13 @@ static void section_arithmetic(void) {
     };
     const int N = (int)(sizeof(vals)/sizeof(vals[0]));
 
-    md_h3("4.1 FR_FixMuls (signed, NOT saturating)");
+    md_h3("4.1 fr_mul (signed, NOT saturating)");
     int muls_total = 0, muls_diff = 0;
     s32 muls_worst_x = 0, muls_worst_y = 0;
     int64_t muls_worst_actual = 0, muls_worst_ref = 0;
     for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
         s32 x = vals[i], y = vals[j];
-        s32 actual = FR_FixMuls(x, y);
+        s32 actual = fr_mul(x, y, 16);
         int64_t ref = fixmuls_ref(x, y);
         muls_total++;
         if ((int64_t)actual != ref) {
@@ -564,19 +566,19 @@ static void section_arithmetic(void) {
     }
     printf("| Sweep | Pairs | Differs from |x|*|y|>>16 ref | First diff |\n");
     printf("|---|---:|---:|---|\n");
-    printf("| FR_FixMuls | %d | %d | x=0x%lx y=0x%lx actual=0x%lx ref=0x%llx |\n",
+    printf("| fr_mul | %d | %d | x=0x%lx y=0x%lx actual=0x%lx ref=0x%llx |\n",
            muls_total, muls_diff,
            (unsigned long)muls_worst_x, (unsigned long)muls_worst_y,
            (unsigned long)muls_worst_actual, (long long)muls_worst_ref);
     printf("\n");
 
-    md_h3("4.2 FR_FixMulSat (signed, saturating)");
+    md_h3("4.2 fr_mul_sat (signed, saturating)");
     int sat_total = 0, sat_diff = 0;
     s32 sat_worst_x = 0, sat_worst_y = 0;
     int64_t sat_worst_actual = 0, sat_worst_ref = 0;
     for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
         s32 x = vals[i], y = vals[j];
-        s32 actual = FR_FixMulSat(x, y);
+        s32 actual = fr_mul_sat(x, y, 16);
         int64_t ref = fixmulsat_ref(x, y);
         sat_total++;
         if ((int64_t)actual != ref) {
@@ -589,13 +591,13 @@ static void section_arithmetic(void) {
     }
     printf("| Sweep | Pairs | Differs from sat(|x|*|y|>>16) | First diff |\n");
     printf("|---|---:|---:|---|\n");
-    printf("| FR_FixMulSat | %d | %d | x=0x%lx y=0x%lx actual=0x%lx ref=0x%llx |\n",
+    printf("| fr_mul_sat | %d | %d | x=0x%lx y=0x%lx actual=0x%lx ref=0x%llx |\n",
            sat_total, sat_diff,
            (unsigned long)sat_worst_x, (unsigned long)sat_worst_y,
            (unsigned long)sat_worst_actual, (long long)sat_worst_ref);
     printf("\n");
 
-    md_h3("4.3 FR_FixMulSat targeted overflow cases");
+    md_h3("4.3 fr_mul_sat targeted overflow cases");
     printf("| x | y | actual | sat64(x*y) |\n|---:|---:|---:|---:|\n");
     struct { s32 x, y; } targeted[] = {
         {0x7fffffff, 0x7fffffff},
@@ -608,7 +610,7 @@ static void section_arithmetic(void) {
         {0x7fffffff, -1},
     };
     for (int i = 0; i < (int)(sizeof(targeted)/sizeof(targeted[0])); i++) {
-        s32 a = FR_FixMulSat(targeted[i].x, targeted[i].y);
+        s32 a = fr_mul_sat(targeted[i].x, targeted[i].y, 16);
         int64_t r = sat64((int64_t)targeted[i].x * (int64_t)targeted[i].y);
         printf("| 0x%lx | 0x%lx | 0x%lx | 0x%llx |\n",
                (unsigned long)targeted[i].x, (unsigned long)targeted[i].y,
@@ -616,13 +618,13 @@ static void section_arithmetic(void) {
     }
     printf("\n");
 
-    md_h3("4.4 FR_FixAddSat (signed, saturating)");
+    md_h3("4.4 fr_add_sat (signed, saturating)");
     int add_total = 0, add_diff = 0;
     s32 add_worst_x = 0, add_worst_y = 0;
     int64_t add_worst_actual = 0, add_worst_ref = 0;
     for (int i = 0; i < N; i++) for (int j = 0; j < N; j++) {
         s32 x = vals[i], y = vals[j];
-        s32 actual = FR_FixAddSat(x, y);
+        s32 actual = fr_add_sat(x, y);
         int64_t ref = sat64((int64_t)x + (int64_t)y);
         add_total++;
         if ((int64_t)actual != ref) {
@@ -635,13 +637,13 @@ static void section_arithmetic(void) {
     }
     printf("| Sweep | Pairs | Differs from sat(x+y) | First diff |\n");
     printf("|---|---:|---:|---|\n");
-    printf("| FR_FixAddSat vs sat64(x+y) | %d | %d | x=0x%lx y=0x%lx actual=0x%lx ref=0x%llx |\n",
+    printf("| fr_add_sat vs sat64(x+y) | %d | %d | x=0x%lx y=0x%lx actual=0x%lx ref=0x%llx |\n",
            add_total, add_diff,
            (unsigned long)add_worst_x, (unsigned long)add_worst_y,
            (unsigned long)add_worst_actual, (long long)add_worst_ref);
     printf("\n");
 
-    md_h3("4.5 FR_FixAddSat targeted overflow cases");
+    md_h3("4.5 fr_add_sat targeted overflow cases");
     printf("| x | y | actual | sat64(x+y) |\n|---:|---:|---:|---:|\n");
     struct { s32 x, y; } addt[] = {
         {0x7ffffff0, 0x100},
@@ -654,7 +656,7 @@ static void section_arithmetic(void) {
         {(s32)0xc0000000, (s32)0xc0000000},
     };
     for (int i = 0; i < (int)(sizeof(addt)/sizeof(addt[0])); i++) {
-        s32 a = FR_FixAddSat(addt[i].x, addt[i].y);
+        s32 a = fr_add_sat(addt[i].x, addt[i].y);
         int64_t r = sat64((int64_t)addt[i].x + (int64_t)addt[i].y);
         printf("| 0x%lx | 0x%lx | 0x%lx | 0x%llx |\n",
                (unsigned long)addt[i].x, (unsigned long)addt[i].y,
@@ -1779,9 +1781,9 @@ static void section_summary(void) {
     printf("| FR_NUM | OK | 2.4 | `FR_NUM(i,f,d,r)` honors fractional argument |\n");
     printf("| FR_DEG2RAD / FR_RAD2DEG | OK | 3, 3.1 | `FR_DEG2RAD(x)` multiplies by π/180, `FR_RAD2DEG(x)` by 180/π |\n");
     printf("| FR_SMUL10, FR_SDIV10, FR_S(r)LOG2*, FR_RAD2Q/Q2RAD/DEG2Q/Q2DEG | OK | 3 | Approximation factors match expected to ~5 decimals |\n");
-    printf("| FR_FixMuls | OK | 4.1 | int64 fast path; rounds to nearest (+0x8000 before >>16) |\n");
-    printf("| FR_FixMulSat | OK | 4.2, 4.3 | int64 fast path with round-to-nearest and explicit saturation |\n");
-    printf("| FR_FixAddSat | OK | 4.4, 4.5 | Saturation behaves identically on LP64 host and ILP32 MCU |\n");
+    printf("| fr_mul | OK | 4.1 | int64 product; rounds to nearest, ties away from zero; any radix 0..31 |\n");
+    printf("| fr_mul_sat | OK | 4.2, 4.3 | int64 fast path with round-to-nearest and explicit saturation |\n");
+    printf("| fr_add_sat | OK | 4.4, 4.5 | Saturation behaves identically on LP64 host and ILP32 MCU |\n");
     printf("| FR_CosI / FR_SinI | OK | 5 | s15.16 output; default crest exact ±65536 (FR_TRIG_S16_SAFE → 65534); max abs error ~6.6e-5 (~4 LSB s15.16, see section 5) over [-720, +720]; macros routing to fr_*_bam |\n");
     printf("| FR_TanI (integer degrees) | OK | 5.1, 5.2 | BAM table lookup; 65-entry octant table; no 64-bit division |\n");
     printf("| FR_Cos / FR_Sin (interpolated) | OK | 6.1 | Within LSB-level error for r8 inputs in s16 |\n");
@@ -1822,7 +1824,7 @@ static void section_summary(void) {
     printf("\n");
 
     md_h3("13.2 Coverage");
-    printf("- `FR_math.c`: this TDD suite exercises every public function. Uncovered lines that remain are deep saturation branches inside `FR_FixMulSat` that need very specific intermediate overflow patterns.\n");
+    printf("- `FR_math.c`: this TDD suite exercises every public function. Uncovered lines that remain are deep saturation branches inside `fr_mul_sat` that need very specific intermediate overflow patterns.\n");
     printf("- `FR_math_2D.cpp`: covered by sections 10.1–10.10. The `inv()` failure path is exercised in 10.8.\n");
     printf("- `FR_math_2D.h`: inline transform helpers covered.\n");
     printf("- Every macro in `FR_math.h` is exercised at least once in sections 2 and 3.\n");

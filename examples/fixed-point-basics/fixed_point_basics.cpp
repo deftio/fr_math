@@ -174,30 +174,30 @@ int main()
     /* -------------------------------------------------------------- */
     /* G. Saturation — overflow vs saturate                           */
     /* -------------------------------------------------------------- */
-    section("G. Saturation (FR_FixAddSat, FR_FixMulSat)");
+    section("G. Saturation (fr_add_sat, fr_mul_sat)");
 
     {
         s32 big = 0x70000000;
         s32 also_big = 0x20000000;
         s32 raw_add = big + also_big;           /* overflows! */
-        s32 sat_add = FR_FixAddSat(big, also_big);
+        s32 sat_add = fr_add_sat(big, also_big);
 
         printf("  Addition overflow:\n");
         printf("    0x%08X + 0x%08X\n", (unsigned)big, (unsigned)also_big);
         printf("    raw add:       0x%08X  (%d) — OVERFLOW!\n",
                (unsigned)raw_add, (int)raw_add);
-        printf("    FR_FixAddSat:  0x%08X  (%d) — saturated\n",
+        printf("    fr_add_sat:  0x%08X  (%d) — saturated\n",
                (unsigned)sat_add, (int)sat_add);
 
         s32 x = 50000;
         s32 y = 50000;
         s32 raw_mul = x * y;                     /* overflows at 32-bit */
-        s32 sat_mul = FR_FixMulSat(x, y);
+        s32 sat_mul = fr_mul_sat(x, y, 16);
 
         printf("\n  Multiply overflow (as s15.16):\n");
         printf("    %d * %d\n", (int)x, (int)y);
         printf("    raw mul:       %d — OVERFLOW!\n", (int)raw_mul);
-        printf("    FR_FixMulSat:  %d  (%.4f as s15.16) — saturated\n",
+        printf("    fr_mul_sat:  %d  (%.4f as s15.16) — saturated\n",
                (int)sat_mul, FR2D(sat_mul, 16));
     }
 

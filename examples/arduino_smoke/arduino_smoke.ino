@@ -58,7 +58,6 @@ void setup() {
     /* --- Roots --- */
     sink = FR_sqrt(I2FR(2, R), R);
     sink = FR_hypot(I2FR(3, R), I2FR(4, R), R);
-    sink = FR_hypot_fast(I2FR(3, R), I2FR(4, R));
     sink = FR_hypot_fast8(I2FR(3, R), I2FR(4, R));
 
     /* --- Wave generators --- */

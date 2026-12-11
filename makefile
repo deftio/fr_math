@@ -21,6 +21,7 @@ SIZE = size
 # Directories
 SRC_DIR = src
 TEST_DIR = tests
+EXAMPLES_DIR = examples
 EXAMPLE_DIR = examples
 BUILD_DIR = build
 COV_DIR = coverage
@@ -68,7 +69,12 @@ help:
 	@echo "  test-shift       Run all tests with the shift-overflow checker (clang)"
 	@echo "  test-print       Print/parse functions: every-input sweeps + seeded fuzz (~15 s)"
 	@echo "  test-print-s32   Also every s32 input at radix 31 (~30 min)"
-	@echo "  fuzz             libFuzzer run on the print/parse functions (clang + libFuzzer)"
+	@echo "  test-saturation  Radix-aware/saturating arithmetic, macros, high-radix transcendentals (~20 s)"
+	@echo "  test-saturation-full  Also every s16 x s16 multiply at radix 0..16 (minutes)"
+	@echo "  test-sketches    Build and run the Arduino sketches on the host"
+	@echo "  fuzz             fuzz-print and fuzz-arith, FUZZ_TIME seconds each (clang + libFuzzer)"
+	@echo "  fuzz-print       libFuzzer run on the print/parse functions"
+	@echo "  fuzz-arith       libFuzzer run on arithmetic, macros, transcendentals and 2D"
 	@echo ""
 	@echo "Analysis targets:"
 	@echo "  accuracy         Show accuracy summary table"
@@ -163,7 +169,7 @@ run-examples: examples
 
 # Build and run tests
 .PHONY: test
-test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print
+test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print test-saturation test-sketches
 
 # Every-input accuracy tests (tests/test_exhaustive.c): each function is
 # run on every input of its test domain at every radix 0..16 against a
@@ -186,6 +192,49 @@ test-exhaustive-s32: $(BUILD_DIR)/test_exhaustive
 
 $(BUILD_DIR)/test_exhaustive: $(TEST_DIR)/test_exhaustive.c $(SRC_DIR)/FR_math.c $(HEADERS) | dirs
 	$(CC) $(CFLAGS) -O2 $(TEST_DIR)/test_exhaustive.c $(SRC_DIR)/FR_math.c $(LDFLAGS) -o $@
+
+# Saturation, radix and transcendental tests (tests/test_saturation.c):
+# fr_mul, fr_mul_sat, fr_add_sat, fr_sub_sat, fr_neg_sat, fr_abs_sat,
+# fr_div_sat and fr_rescale_sat against exact integer references at every
+# radix 0..31; FR_CHRDX, FR_INT, FR_NUM and the pi constants; and the
+# inverse trig, log and power functions at every input/output radix pair
+# against <math.h> with measured budgets. -O2, no coverage flags (~20 s).
+# test-saturation-full adds every s16 x s16 multiply at radix 0..16.
+# When clang is available, also checks that FR_PI(r) with a runtime
+# radix compiles to integer-only code.
+.PHONY: test-saturation test-saturation-full
+test-saturation: $(BUILD_DIR)/test_saturation
+	@echo "Running saturation/radix tests..."
+	@./$(BUILD_DIR)/test_saturation
+	@if command -v clang >/dev/null 2>&1; then \
+	  printf '#include "FR_math.h"\ns32 p(u16 r){return FR_PI(r)+FR_TWO_PI(r)+FR_HALF_PI(r)+FR_THREE_HALF_PI(r);}\n' | \
+	  clang -x c -I$(SRC_DIR) -O1 -S -emit-llvm -o - - | grep -Eq '\b(double|float|fadd|fmul|sitofp|fptosi)\b' && \
+	  { echo "  FAIL: FR_PI with a runtime radix emits floating point"; exit 1; } || \
+	  echo "  FR_PI family with a runtime radix: integer-only code"; fi
+
+test-saturation-full: $(BUILD_DIR)/test_saturation
+	@echo "Running saturation/radix tests, plus every s16 x s16 multiply (minutes)..."
+	@./$(BUILD_DIR)/test_saturation --full
+
+$(BUILD_DIR)/test_saturation: $(TEST_DIR)/test_saturation.c $(TEST_DIR)/fr_arith_oracle.h $(SRC_DIR)/FR_math.c $(HEADERS) | dirs
+	$(CC) $(CFLAGS) -O2 $(TEST_DIR)/test_saturation.c $(SRC_DIR)/FR_math.c $(LDFLAGS) -o $@
+
+# Arduino sketches (examples/*/*.ino) built and run on the host with a
+# small Arduino shim (tests/arduino_host.h), so a sketch that no longer
+# compiles, or prints a wrong result, fails the build. The basic-math
+# sketch must print a * b = 3700.
+.PHONY: test-sketches
+test-sketches: dirs
+	@echo "Building and running Arduino sketches on the host..."
+	@$(CC) -I$(SRC_DIR) $(LIB_WARN) -Os -c $(SRC_DIR)/FR_math.c -o $(BUILD_DIR)/sketch_FR_math.o
+	@for f in $(EXAMPLES_DIR)/*/*.ino; do n=$$(basename $$f .ino); \
+	  $(CXX) $(CXXFLAGS) -include $(TEST_DIR)/arduino_host.h -x c++ $$f -x none \
+	    $(BUILD_DIR)/sketch_FR_math.o $(LDFLAGS) -o $(BUILD_DIR)/sketch_$$n || exit 1; \
+	  ./$(BUILD_DIR)/sketch_$$n > $(BUILD_DIR)/sketch_$$n.out || exit 1; \
+	  echo "  $$n: built and ran"; done
+	@grep -q "a \* b = 3700" $(BUILD_DIR)/sketch_basic-math.out || \
+	  { echo "  FAIL: basic-math did not print a * b = 3700"; exit 1; }
+	@echo "  basic-math prints a * b = 3700: PASS"
 
 # Print and parse tests (tests/test_print.c): FR_printNumF/D/H, their
 # _ctx forms and FR_numstr against an independent reference (exact libc
@@ -213,11 +262,27 @@ $(BUILD_DIR)/test_print: $(TEST_DIR)/test_print.c $(TEST_DIR)/fr_print_oracle.h 
 # failing input is saved as build/fuzz-crash-<hash> (replay it with
 # ./build/fuzz_print <file>).
 FUZZ_CC ?= clang
+FUZZ_CXX ?= $(FUZZ_CC)++
 FUZZ_TIME ?= 60
 FUZZ_FLAGS = -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize=shift-base \
              -fno-sanitize-recover=all
-.PHONY: fuzz
-fuzz: dirs
+.PHONY: fuzz fuzz-print fuzz-arith
+fuzz: fuzz-print fuzz-arith
+
+# Coverage-guided fuzzing of the 2.1.0 arithmetic, conversion macros,
+# high-radix transcendental paths and the 2D matrix class
+# (tests/fuzz_arith.cpp), with the same flags. Corpus in
+# build/fuzz_arith_corpus; a failing input is saved as
+# build/fuzz-arith-crash-<hash> (replay: ./build/fuzz_arith <file>).
+fuzz-arith: dirs
+	$(FUZZ_CC) -I$(SRC_DIR) $(FUZZ_FLAGS) -c $(SRC_DIR)/FR_math.c -o $(BUILD_DIR)/fuzz_arith_FR_math.o
+	$(FUZZ_CXX) -I$(SRC_DIR) -I$(TEST_DIR) $(FUZZ_FLAGS) $(TEST_DIR)/fuzz_arith.cpp $(SRC_DIR)/FR_math_2D.cpp \
+	  $(BUILD_DIR)/fuzz_arith_FR_math.o -lm -o $(BUILD_DIR)/fuzz_arith
+	@mkdir -p $(BUILD_DIR)/fuzz_arith_corpus
+	./$(BUILD_DIR)/fuzz_arith -max_total_time=$(FUZZ_TIME) -print_final_stats=1 \
+	  -artifact_prefix=$(BUILD_DIR)/fuzz-arith- $(BUILD_DIR)/fuzz_arith_corpus
+
+fuzz-print: dirs
 	$(FUZZ_CC) -I$(SRC_DIR) $(FUZZ_FLAGS) $(TEST_DIR)/fuzz_print.c $(SRC_DIR)/FR_math.c -lm -o $(BUILD_DIR)/fuzz_print
 	@mkdir -p $(BUILD_DIR)/fuzz_corpus
 	./$(BUILD_DIR)/fuzz_print -max_total_time=$(FUZZ_TIME) -print_final_stats=1 \

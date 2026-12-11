@@ -37,8 +37,7 @@ void setup() {
     Serial.print(F("a - b = ")); Serial.println(FR_INT(diff, R));
 
     /* --- Multiply (saturating, round-to-nearest) --- */
-    s32 prod = FR_FixMuls(a, b);   /* result is at radix 2*R */
-    prod >>= R;                     /* shift back to radix R  */
+    s32 prod = fr_mul_sat(a, b, R); /* a and b at radix R, product at R */
     Serial.print(F("a * b = ")); Serial.println(FR_INT(prod, R));
 
     /* --- Divide (round-to-nearest) --- */
