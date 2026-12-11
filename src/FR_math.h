@@ -32,8 +32,8 @@
 #ifndef __FR_Math_h__
 #define __FR_Math_h__
 
-#define FR_MATH_VERSION     "2.0.13"
-#define FR_MATH_VERSION_HEX  0x02000D  /* major << 16 | minor << 8 | patch */
+#define FR_MATH_VERSION     "2.1.0"
+#define FR_MATH_VERSION_HEX  0x020100  /* major << 16 | minor << 8 | patch */
 
 #ifdef FR_CORE_ONLY
 #define FR_NO_PRINT
