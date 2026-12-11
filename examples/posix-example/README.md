@@ -10,8 +10,8 @@ including fixed-point arithmetic, trig functions, error statistics,
 |-------|----------------------|
 | Overflow in 8-bit arithmetic | Raw C multiply showing wrap-around |
 | Radix interpretation | `FR2D`, printing same integer at radixes 0-14 |
-| Addition (with saturation) | `FR_FixAddSat` |
-| Multiplication (with saturation) | `FR_FixMulSat` |
+| Addition (with saturation) | `fr_add_sat` |
+| Multiplication (with saturation) | `fr_mul_sat` |
 | 2D matrix transforms | `FR_Matrix2D_CPT`: translate, rotate, inverse, `XFormPtI`, `XFormPtI16` |
 | Radix precision effects | Comparing radix 6 vs 11 for round-trip accuracy |
 | Forward trig (optional) | `FR_CosI`, `FR_SinI`, `FR_TanI` sweep with error stats |

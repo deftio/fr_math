@@ -1,5 +1,165 @@
 # FR_Math Release Notes
 
+## Version 2.1.0 (2026)
+
+Radix and saturation correctness release, from issue #23. The primer
+showed `FR_FixMuls(a, b, r)`, but the 2.0.x multiply helpers were fixed
+at radix 16. 2.1.0 replaces them with a multiply that takes the radix,
+completes the saturating arithmetic family, and fixes the radix bugs
+found while reviewing every function that shifts by a radix. Trig, log,
+power, print, waveform and 2D signatures are unchanged. With input and
+output at radix 16 the transcendental functions return the same values
+as 2.0.13, and the published accuracy table does not change.
+
+### Breaking changes
+
+Three functions are removed. They have direct replacements, and no
+wrapper macros are provided:
+
+| 2.0.x | 2.1.0 |
+| --- | --- |
+| `FR_FixMuls(x, y)` | `fr_mul(x, y, 16)`, or the radix your data actually uses |
+| `FR_FixMulSat(x, y)` | `fr_mul_sat(x, y, 16)`, or the radix your data actually uses |
+| `FR_FixAddSat(x, y)` | `fr_add_sat(x, y)` |
+
+At radix 16 the results are the same, except an exact negative tie (the
+product bits below the radix equal exactly one half) now rounds away
+from zero, one LSB lower than 2.0.x. This was checked against the 2.0.13
+formulas at every radix 0..31.
+
+### Added
+
+- **`fr_mul(x, y, radix)` and `fr_mul_sat(x, y, radix)`** (#23): multiply
+  at any radix 0..31, with a 64-bit product rounded to nearest, ties away
+  from zero. `fr_mul` wraps; `fr_mul_sat` clamps to `FR_OVERFLOW_POS` /
+  `FR_OVERFLOW_NEG`.
+- **Saturating family**: `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`,
+  `fr_abs_sat` (both map `INT32_MIN` to `INT32_MAX`), `fr_div_sat(x, y,
+  y_radix)` (result at x's radix; a zero divisor saturates by the sign of
+  x, and 0 / 0 is 0) and `fr_rescale_sat(x, in_radix, out_radix)`
+  (rounded when narrowing, saturated when widening).
+- **`fr_pow2_mulk28(x, k, radix)`**: 2^(x·k) with the exponent kept in 64
+  bits. `FR_EXP` and `FR_POW10` now call it, under the same names and
+  arguments.
+- A radix above 31 returns 0 from every new function that takes a radix,
+  before any shift.
+
+### Fixed: shared macros (same names and arguments)
+
+- **`FR_CHRDX` on 16-bit-`int` targets**: with `u16` radix arguments on
+  AVR, `r_cur - r_new` is unsigned, so the macro always shifted right and
+  every upscale went the wrong way. `FR_ADD` and `FR_SUB` inherit the fix.
+  The radixes are now compared before they are subtracted.
+- **`FR_NUM`**: the fraction is scaled in 64 bits. `FR_NUM(0, 9999, 4,
+  28)` returned -26843. It is still a constant expression for constant
+  arguments.
+- **`FR_INT(INT32_MIN, 31)`** returned 1 for -1.0. The magnitude is now
+  taken in unsigned arithmetic.
+- **`FR_PI`, `FR_TWO_PI`, `FR_HALF_PI`, `FR_THREE_HALF_PI`** used a double
+  expression, which emitted floating-point code for a runtime radix. They
+  are now built from integer constants, round to nearest, and saturate
+  where the value does not fit (π above radix 29). `make test-saturation`
+  checks that a runtime radix compiles to integer-only code.
+
+### Fixed: transcendental functions (signatures unchanged)
+
+Each of these returned a wrong value for a valid input. The 2.0.12 sweep
+covered input radixes 0..16 with most outputs at radix 16, which is why
+none showed up there.
+
+- **`FR_atan`** at input radix 31: 0.5 returned 2.678 (expected 0.4636).
+- **`FR_atan2`, `FR_acos`, `FR_asin`** at output radix 30-31: results
+  overflowed, so `FR_atan2(0, -1, 30)` returned -0.858. A result that does
+  not fit (π at radix 30) now saturates.
+- **`FR_ln`, `FR_log10`** at high output radix: ln(32) at output radix
+  29 returned -2.079 (expected 3.466). At low output radix they floored the
+  log2 result before scaling it and could lose up to one more LSB.
+- **`FR_EXP`, `FR_POW10`** at high radix: `FR_EXP(-1.0, 31)` returned 0.5.
+  At low radix the exponent was rounded at the input radix, so e^13 at
+  radix 1 returned 2^19.
+- **`FR_pow2`** with negative exponents above radix 16 underflowed early:
+  e^-13.3 at radix 27 returned 0.
+- **Logarithms at output radix 11-14**: the fix above moves about 800
+  individual values by one LSB, some of them away from the true value.
+  The worst-case error at every function and radix is never higher than
+  in 2.0.13.
+
+### Fixed: 2D matrix class (`FR_Matrix2D_CPT`, interface unchanged)
+
+- **`det()`** assumed radix 16, so at the default radix 8 small matrices
+  had a zero determinant. It now forms both products in 64 bits and rounds
+  once: `[[200, 199], [200, 200]]` at radix 16 gives exactly 200.
+- **`inv()`** divides by the exact determinant. It returns false, and
+  leaves the output unchanged, when the matrix is singular, the call
+  aliases, or an element of the inverse does not fit at the radix.
+- **`add()` / `sub()`** align the other matrix to this radix and saturate.
+  A radix-8 identity plus a radix-12 identity gave raw 4352 instead of
+  512. `sub()` no longer negates its operand (undefined at `INT32_MIN`).
+- **`operator*=(X)`** reads X at the matrix radix (it assumed radix 16).
+- **`setrotate`** works above radix 16.
+- The radix is limited to 0..30 (`FR_MAT_MAXRADIX`), so the identity's
+  1.0 fits. A larger radix falls back to `FR_MAT_DEFPREC`.
+
+### Fixed: other
+
+- **`examples/arduino_smoke`** still called `FR_hypot_fast`, which was
+  removed in 2.0.12, so the sketch no longer compiled. `make test` now
+  builds and runs every sketch on the host.
+- **Getting started**: the first example printed π as `3.010514`; the
+  fraction digits overflowed `s32`.
+- **Docs**: `FR_asin` / `FR_acos` were documented as returning
+  `FR_DOMAIN_ERROR` for |x| > 1, but they clamp the input (unchanged), and
+  `FR_log2(0)` returns `FR_LOG2MIN`, not `FR_DOMAIN_ERROR`. The primer
+  showed a five-argument `FR_ADD`.
+
+### Tests
+
+- **`tests/test_saturation.c`** (`make test-saturation`, part of `make
+  test`, about 20 s): about 10.4 billion checks against exact integer
+  references. Every new function at every radix 0..31, `fr_neg_sat` and
+  `fr_abs_sat` on every `s32`, `FR_CHRDX` and `fr_rescale_sat` at every
+  radix pair, the migration from 2.0.13, and the inverse trig, log and
+  power functions at every input and output radix pair against
+  `<math.h>` with measured error budgets. `make test-saturation-full`
+  adds every `s16` × `s16` multiply at radix 0..16.
+- **2D**: exact `det()` / `inv()` / `add()` / `sub()` / `*=` checks at
+  every radix 0..30, replacing a test that needed a diagonal of 16.0 to
+  get a nonzero determinant.
+- **`tests/fuzz_arith.cpp`** (`make fuzz-arith`): libFuzzer with ASan and
+  UBSan over the arithmetic, the conversion macros, the transcendental
+  functions at every radix and the 2D class, checked against 128-bit
+  references. `make fuzz` runs it after the print fuzzer; CI runs both.
+- **Arduino sketches** (`make test-sketches`): built and run on the host
+  through a small shim (`tests/arduino_host.h`).
+- **`make check-docs`**: checks every documented signature and call in
+  the docs against the headers (`scripts/check_doc_signatures.py`), so
+  the kind of drift in #23 fails CI.
+
+### Code size
+
+New functions are linked only when called, and the trig, BAM, waveform
+and print code is unchanged. Object sizes of `FR_math.c` with every
+function included (clang -Os, 2.0.13 → 2.1.0):
+
+| Target | `FR_math.c` | `FR_math_2D.cpp` |
+| --- | --- | --- |
+| Cortex-M4 | 8,036 → 9,144 bytes | 1,044 → 2,164 bytes |
+| Cortex-M0+ | 7,792 → 8,684 bytes | 972 → 1,978 bytes |
+| AVR (LLVM) | 22,498 → 25,802 bytes | - |
+
+Most of the growth is the 64-bit intermediates in the inverse trig, log
+and power functions, and the new arithmetic functions (16 to 200 bytes
+each on Cortex-M4). The shared 64-bit helpers are kept out of line,
+which saved 2.4 KB on AVR at a cost of about 0.5 ns per `fr_mul` call on
+the host.
+
+### Contributors
+
+- Issue #23 was reported by flananagans.
+- The review of the saturation and radix code, the 2.1.0 plan, the
+  fixes, the test suites, the fuzz harness, the documentation updates
+  and the doc signature check were made with Claude Code (Anthropic).
+
 ## Version 2.0.13 (2026)
 
 Print-function release, from issues #20 and #21. Two bugs in the print

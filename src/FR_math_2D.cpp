@@ -115,6 +115,14 @@ static s64 fr2d_align(s32 v, u16 rv, u16 r)
 	return (s64)v * ((s64)1 << (r - rv));
 }
 
+// a + b or a - b, with b (at radix rb) aligned to radix r, saturated.
+// One out-of-line helper for add() and sub() keeps them small.
+static s32 fr2d_addsub(s32 a, s32 b, u16 rb, u16 r, bool neg)
+{
+	s64 t = fr2d_align(b, rb, r);
+	return fr2d_clamp(neg ? (s64)a - t : (s64)a + t);
+}
+
 // a Q16.16 trig value at the matrix radix (floor when narrowing, as 2.0.x)
 static s32 fr2d_from_r16(s32 v, u16 r)
 {
@@ -219,12 +227,12 @@ void FR_Matrix2D_CPT ::add(const FR_Matrix2D_CPT *pAdd)
 {
 	// align pAdd to this radix in s64, then add and clamp once
 	u16 r = pAdd->radix;
-	m00 = fr2d_clamp((s64)m00 + fr2d_align(pAdd->m00, r, radix));
-	m01 = fr2d_clamp((s64)m01 + fr2d_align(pAdd->m01, r, radix));
-	m02 = fr2d_clamp((s64)m02 + fr2d_align(pAdd->m02, r, radix));
-	m10 = fr2d_clamp((s64)m10 + fr2d_align(pAdd->m10, r, radix));
-	m11 = fr2d_clamp((s64)m11 + fr2d_align(pAdd->m11, r, radix));
-	m12 = fr2d_clamp((s64)m12 + fr2d_align(pAdd->m12, r, radix));
+	m00 = fr2d_addsub(m00, pAdd->m00, r, radix, false);
+	m01 = fr2d_addsub(m01, pAdd->m01, r, radix, false);
+	m02 = fr2d_addsub(m02, pAdd->m02, r, radix, false);
+	m10 = fr2d_addsub(m10, pAdd->m10, r, radix, false);
+	m11 = fr2d_addsub(m11, pAdd->m11, r, radix, false);
+	m12 = fr2d_addsub(m12, pAdd->m12, r, radix, false);
 	checkfast();
 }
 //=======================================================
@@ -234,12 +242,12 @@ void FR_Matrix2D_CPT ::sub(const FR_Matrix2D_CPT *pSub)
 {
 	// align pSub to this radix in s64, then subtract and clamp once
 	u16 r = pSub->radix;
-	m00 = fr2d_clamp((s64)m00 - fr2d_align(pSub->m00, r, radix));
-	m01 = fr2d_clamp((s64)m01 - fr2d_align(pSub->m01, r, radix));
-	m02 = fr2d_clamp((s64)m02 - fr2d_align(pSub->m02, r, radix));
-	m10 = fr2d_clamp((s64)m10 - fr2d_align(pSub->m10, r, radix));
-	m11 = fr2d_clamp((s64)m11 - fr2d_align(pSub->m11, r, radix));
-	m12 = fr2d_clamp((s64)m12 - fr2d_align(pSub->m12, r, radix));
+	m00 = fr2d_addsub(m00, pSub->m00, r, radix, true);
+	m01 = fr2d_addsub(m01, pSub->m01, r, radix, true);
+	m02 = fr2d_addsub(m02, pSub->m02, r, radix, true);
+	m10 = fr2d_addsub(m10, pSub->m10, r, radix, true);
+	m11 = fr2d_addsub(m11, pSub->m11, r, radix, true);
+	m12 = fr2d_addsub(m12, pSub->m12, r, radix, true);
 	checkfast();
 }
 

@@ -51,7 +51,10 @@ one screen.</p>
 <tr><td><code>make test-shift</code></td><td>Every suite rebuilt with clang and the shift-overflow checker in <code>tests/ubsan_shift_check.c</code>.</td></tr>
 <tr><td><code>make test-print</code></td><td>Checks formatting and parsing against reference results at radix 0..31. Sweeps every <code>s16</code> value and every <code>s16</code> pattern in the top 16 bits, tests truncation and rounding at <code>prec</code> 0..12, and runs 2,000,000 seeded random cases (part of <code>make test</code>, ~15 s). A failure prints its seed: <code>./build/test_print --seed &lt;seed&gt;</code>.</td></tr>
 <tr><td><code>make test-print-s32</code></td><td>Adds every one of the 2<sup>32</sup> inputs to <code>FR_printNumF</code> at radix 31, truncated and rounded (~30 min).</td></tr>
-<tr><td><code>make fuzz</code></td><td>Coverage-guided fuzzing of the print and parse functions with libFuzzer, ASan and UBSan (<code>FUZZ_TIME=60</code> seconds by default). Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (<code>FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang</code>).</td></tr>
+<tr><td><code>make test-saturation</code></td><td>Radix-aware and saturating arithmetic, conversion macros and high-radix transcendentals (part of <code>make test</code>, ~20 s). <code>make test-saturation-full</code> adds every <code>s16</code> &times; <code>s16</code> multiply at radix 0..16.</td></tr>
+<tr><td><code>make test-sketches</code></td><td>Builds and runs the Arduino sketches on the host (part of <code>make test</code>).</td></tr>
+<tr><td><code>make fuzz</code></td><td>Coverage-guided fuzzing with libFuzzer, ASan and UBSan: <code>fuzz-print</code> (print and parse functions) and <code>fuzz-arith</code> (arithmetic, conversion macros, transcendentals and the 2D class), <code>FUZZ_TIME=60</code> seconds each by default. Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (<code>FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang</code>).</td></tr>
+<tr><td><code>make check-docs</code></td><td>Checks every documented signature and call in the docs against the headers (<code>scripts/check_doc_signatures.py</code>, needs python3; CI runs it).</td></tr>
 <tr><td><code>make coverage</code></td><td>Build with <code>-ftest-coverage -fprofile-arcs</code>, run tests, emit lcov report.</td></tr>
 <tr><td><code>make clean</code></td><td>Remove <code>build/</code>.</td></tr>
 <tr><td><code>make cleanall</code></td><td>Remove <code>build/</code> plus editor backups.</td></tr>
@@ -118,7 +121,7 @@ for each step.</p>
 <table>
 <thead><tr><th>Binary</th><th>What it checks</th></tr></thead>
 <tbody>
-<tr><td><code>fr_test</code></td><td>Radix conversions, <code>FR_ADD</code>, <code>FR_FixMuls</code>, rounding (legacy harness).</td></tr>
+<tr><td><code>fr_test</code></td><td>Radix conversions, <code>FR_ADD</code>, <code>fr_mul</code>, rounding (legacy harness).</td></tr>
 <tr><td><code>test_comprehensive</code></td><td>Trig (degree, radian, BAM), log/exp, sqrt, hypot.</td></tr>
 <tr><td><code>test_2d</code></td><td>2D transforms, determinants, inverses.</td></tr>
 <tr><td><code>test_overflow</code></td><td>Overflow sentinels, saturation, edge radixes.</td></tr>

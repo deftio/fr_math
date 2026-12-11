@@ -100,7 +100,7 @@ and in return get float-like ergonomics with integer-only codegen.</p>
 <tbody>
 <tr><td><code>FR_OVERFLOW_POS</code></td><td><code>0x7FFFFFFF</code> (<code>INT32_MAX</code>)</td><td>Saturating ops when the true result exceeds <code>+2<sup>31</sup></code>.</td></tr>
 <tr><td><code>FR_OVERFLOW_NEG</code></td><td><code>0x80000000</code> (<code>INT32_MIN</code>)</td><td>Saturating ops when the true result is below <code>&minus;2<sup>31</sup></code>.</td></tr>
-<tr><td><code>FR_DOMAIN_ERROR</code></td><td><code>0x80000000</code> (<code>INT32_MIN</code>)</td><td>Functions with an invalid input, e.g. <code>FR_sqrt(-1)</code>, <code>FR_log2(0)</code>, <code>FR_asin(2.0)</code>. <strong>Shares the bit pattern of <code>FR_OVERFLOW_NEG</code></strong>, so don&rsquo;t mix a <code>&le; FR_OVERFLOW_NEG</code> check with a domain check &mdash; test for the exact sentinel.</td></tr>
+<tr><td><code>FR_DOMAIN_ERROR</code></td><td><code>0x80000000</code> (<code>INT32_MIN</code>)</td><td><code>FR_sqrt</code> with a negative input. (The logarithms return <code>FR_LOG2MIN</code> for an input of zero or less; <code>FR_asin</code> / <code>FR_acos</code> clamp an input outside [&minus;1, 1].) <strong>Shares the bit pattern of <code>FR_OVERFLOW_NEG</code></strong>, so don&rsquo;t mix a <code>&le; FR_OVERFLOW_NEG</code> check with a domain check &mdash; test for the exact sentinel.</td></tr>
 <tr><td><code>FR_TRIG_MAXVAL</code></td><td><code>0x7FFFFFFF</code> (<code>INT32_MAX</code>)</td><td>Tangent saturation ceiling. Returned by <code>fr_tan_bam</code>, <code>fr_tan</code>, <code>fr_tan_deg</code>, and <code>FR_TanI</code> when the angle is near a pole (90&deg; + k&middot;180&deg;).</td></tr>
 <tr><td><code>FR_TRIG_MINVAL</code></td><td><code>-FR_TRIG_MAXVAL</code></td><td>Tangent saturation floor. Negative-side pole saturation.</td></tr>
 </tbody>
@@ -164,19 +164,19 @@ so call sites read as intent:</p>
   <td><code>FR_INT(x, r)</code></td>
   <td><code>x</code>: fixed-point at radix <code>r</code></td>
   <td>integer</td>
-  <td>Truncates toward <strong>zero</strong>. <code>FR_INT(-1, 4) == 0</code>. Useful when you want C&rsquo;s normal integer-cast behavior.</td>
+  <td>Truncates toward <strong>zero</strong>. <code>FR_INT(-1, 4) == 0</code>. Useful when you want C&rsquo;s normal integer-cast behavior. Defined for every <code>s32</code>, including <code>INT32_MIN</code> (since 2.1.0).</td>
 </tr>
 <tr>
   <td><code>FR_NUM(i, f, d, r)</code></td>
-  <td><code>i</code>: integer part; <code>f</code>: decimal fraction digits; <code>d</code>: number of digits in <code>f</code>; <code>r</code>: target radix</td>
+  <td><code>i</code>: integer part; <code>f</code>: decimal fraction digits; <code>d</code>: number of digits in <code>f</code> (0..9); <code>r</code>: target radix</td>
   <td><code>s32</code> at radix <code>r</code></td>
-  <td>Build a fixed-point literal from decimal. <code>FR_NUM(12, 34, 2, 10)</code> is 12.34 at s.10. Rounds toward zero; for round-to-nearest, add half an LSB at the call site.</td>
+  <td>Build a fixed-point literal from decimal. <code>FR_NUM(12, 34, 2, 10)</code> is 12.34 at s.10. Rounds toward zero; for round-to-nearest, add half an LSB at the call site. The fraction is scaled in 64 bits, so it works at every radix 0..31 where the value fits (2.0.x overflowed for <code>f &lt;&lt; r &ge; 2<sup>31</sup></code>). Still a constant expression for constant arguments.</td>
 </tr>
 <tr>
   <td><code>FR_numstr(s, r)</code></td>
   <td><code>s</code>: null-terminated decimal string (e.g. <code>"3.14159"</code>); <code>r</code>: target radix</td>
   <td><code>s32</code> at radix <code>r</code></td>
-  <td>Runtime string-to-fixed-point parser (inverse of <code>FR_printNumF</code>). Handles signs, leading whitespace, and leading-zero fractions like <code>"0.05"</code>. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input, or for a radix above 31. Out-of-range values saturate to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> (as <code>FR_FixMulSat</code> does); <code>"-32768"</code> at radix 16 is exactly <code>INT32_MIN</code>.</td>
+  <td>Runtime string-to-fixed-point parser (inverse of <code>FR_printNumF</code>). Handles signs, leading whitespace, and leading-zero fractions like <code>"0.05"</code>. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input, or for a radix above 31. Out-of-range values saturate to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> (as <code>fr_mul_sat</code> does); <code>"-32768"</code> at radix 16 is exactly <code>INT32_MIN</code>.</td>
 </tr>
 <tr>
   <td><code>FR2D(x, r)</code></td>
@@ -204,7 +204,13 @@ so call sites read as intent:</p>
   <td><code>FR_CHRDX(x, r_cur, r_new)</code></td>
   <td><code>x</code>: fixed-point value at radix <code>r_cur</code></td>
   <td>same value at radix <code>r_new</code></td>
-  <td>Expands to <code>(x) &gt;&gt; (r_cur-r_new)</code> if shrinking, or <code>(x) &lt;&lt; (r_new-r_cur)</code> if growing. Growing is lossless; shrinking loses the bottom (<code>r_cur&minus;r_new</code>) fractional bits. No rounding.</td>
+  <td>Expands to <code>(x) &gt;&gt; (r_cur-r_new)</code> if shrinking, or <code>(x) &lt;&lt; (r_new-r_cur)</code> if growing. Shrinking floors (loses the bottom <code>r_cur&minus;r_new</code> bits, no rounding); growing does not saturate, so the value must fit at the new radix. The radixes are compared before they are subtracted, so <code>u16</code> radix arguments work on 16-bit-<code>int</code> targets such as AVR (2.0.x always shifted right there).</td>
+</tr>
+<tr>
+  <td><code>s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)</code></td>
+  <td><code>x</code> at <code>in_radix</code></td>
+  <td>same value at <code>out_radix</code></td>
+  <td>Function. Rounds to nearest (ties away from zero) when narrowing, and saturates to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> when widening overflows. Radixes 0..31; otherwise returns 0.</td>
 </tr>
 </tbody>
 </table>
@@ -244,7 +250,7 @@ so call sites read as intent:</p>
   <td><code>FR_ABS(x)</code></td>
   <td>any signed integer or fixed-point</td>
   <td>same type, non-negative</td>
-  <td>Conditional: <code>((x) &lt; 0 ? -(x) : (x))</code>. Evaluates <code>x</code> twice &mdash; don&rsquo;t pass an expression with side effects.</td>
+  <td>Conditional: <code>((x) &lt; 0 ? -(x) : (x))</code>. Evaluates <code>x</code> twice &mdash; don&rsquo;t pass an expression with side effects. Undefined for <code>INT32_MIN</code> (&minus;<code>INT32_MIN</code> does not fit); use <code>fr_abs_sat</code> when the input is not bounded.</td>
 </tr>
 <tr>
   <td><code>FR_SGN(x)</code></td>
@@ -272,7 +278,7 @@ so call sites read as intent:</p>
   <td><code>FR_INTERP(x0, x1, delta, prec)</code></td>
   <td><code>x0</code>, <code>x1</code>: endpoints (any radix, same radix as each other); <code>delta</code>: blend at radix <code>prec</code> in [0, 1]; <code>prec</code>: radix of <code>delta</code></td>
   <td>Same radix as <code>x0</code>/<code>x1</code></td>
-  <td><code>x0 + ((x1 - x0) * delta) &gt;&gt; prec</code>. Linear lerp. Extrapolates outside <code>[0, 1]</code>; you own the overflow check.</td>
+  <td><code>x0 + ((x1 - x0) * delta) &gt;&gt; prec</code>. Linear lerp. Extrapolates outside <code>[0, 1]</code>; you own the overflow check. The product <code>(x1 &minus; x0) &times; delta</code> is formed in the operands&rsquo; type, so keep <code>|x1 &minus; x0| &times; 2<sup>prec</sup></code> within <code>s32</code>.</td>
 </tr>
 <tr>
   <td><code>FR_INTERPI(x0, x1, delta, prec)</code></td>
@@ -312,13 +318,13 @@ so call sites read as intent:</p>
   <td><code>FR_DIV(x, xr, y, yr)</code></td>
   <td><code>x</code>: numerator at radix <code>xr</code>; <code>y</code>: denominator at radix <code>yr</code></td>
   <td><code>s32</code> at radix <code>xr</code></td>
-  <td>Pre-scales the numerator in a 64-bit intermediate and <strong>rounds to nearest</strong> (adds half the divisor before truncating, with correct sign handling). Worst-case error &le; 0.5 LSB. Works correctly across the full Q16.16 range.</td>
+  <td>Pre-scales the numerator in a 64-bit intermediate and <strong>rounds to nearest</strong> (adds half the divisor before truncating, with correct sign handling). Worst-case error &le; 0.5 LSB. Works correctly across the full Q16.16 range. A zero divisor is undefined behavior and the quotient is not clamped; use <code>fr_div_sat</code> when either can happen.</td>
 </tr>
 <tr>
   <td><code>FR_DIV_TRUNC(x, xr, y, yr)</code></td>
   <td><code>x</code>: numerator at radix <code>xr</code>; <code>y</code>: denominator at radix <code>yr</code></td>
   <td><code>((s64)(x) &lt;&lt; (yr)) / (s32)(y)</code></td>
-  <td>Truncating division (rounds toward zero). This was the behavior of <code>FR_DIV</code> in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable.</td>
+  <td>Truncating division (rounds toward zero). This was the behavior of <code>FR_DIV</code> in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable. Same zero-divisor and overflow limits as <code>FR_DIV</code>.</td>
 </tr>
 <tr>
   <td><code>FR_DIV32(x, xr, y, yr)</code></td>
@@ -339,11 +345,11 @@ so call sites read as intent:</p>
 
 <p>FR_Math splits arithmetic into three flavors. The
 <strong>macros</strong> (<code>FR_ADD</code>, <code>FR_SUB</code>)
-are mixed-radix, inline, and wrap on overflow. The <strong>s.16
-helper functions</strong> (<code>FR_FixMuls</code>,
-<code>FR_FixMulSat</code>, <code>FR_FixAddSat</code>) are hardcoded
-to radix 16, emit <code>int64_t</code> intermediates, and optionally
-saturate. And the <strong>scalar macros</strong>
+are mixed-radix, inline, and wrap on overflow. The
+<strong>functions</strong> (<code>fr_mul</code>, <code>fr_mul_sat</code>,
+<code>fr_add_sat</code> and the rest of the <code>_sat</code> family)
+take the radix as an argument, use <code>int64_t</code> intermediates,
+round to nearest, and the <code>_sat</code> forms saturate. And the <strong>scalar macros</strong>
 (<code>FR_ABS</code>, <code>FR_SGN</code>) listed above in the
 conversions section handle sign.</p>
 
@@ -365,13 +371,13 @@ realign(y)</code>&rdquo;.</p>
   <td><code>FR_ADD(x, xr, y, yr)</code></td>
   <td><code>x</code>: lvalue at radix <code>xr</code>; <code>y</code>: value at radix <code>yr</code></td>
   <td><code>x</code> is updated in place, still at radix <code>xr</code></td>
-  <td><code>x += FR_CHRDX(y, yr, xr)</code>. If <code>yr &gt; xr</code>, the bottom <code>yr &minus; xr</code> bits of <code>y</code> are lost. <strong>Wraps on overflow</strong> &mdash; use a wider register or <code>FR_FixAddSat</code> when the sum can exceed range.</td>
+  <td><code>x += FR_CHRDX(y, yr, xr)</code>. If <code>yr &gt; xr</code>, the bottom <code>yr &minus; xr</code> bits of <code>y</code> are lost. <strong>Wraps on overflow</strong> &mdash; use a wider register, or <code>fr_rescale_sat</code> and <code>fr_add_sat</code>, when the sum can exceed range.</td>
 </tr>
 <tr>
   <td><code>FR_SUB(x, xr, y, yr)</code></td>
   <td>as above</td>
   <td>as above</td>
-  <td>Same semantics with subtraction. Wraps on overflow.</td>
+  <td>Same semantics with subtraction. Wraps on overflow; use <code>fr_sub_sat</code> for a saturating difference.</td>
 </tr>
 </tbody>
 </table>
@@ -392,13 +398,14 @@ FR_ADD(a, 4, b, 8);    /* a now holds 5.0 at s.4 = 80                      */
                        /* losing the bottom 4 fractional bits of b.        */
 </code></pre>
 
-<h3>Saturating radix-16 helpers</h3>
+<h3>Multiply and saturating functions</h3>
 
-<p>These are regular <code>s32</code>-returning functions (not
-macros), and they are <strong>hardcoded to radix 16</strong>. Use
-them for the common s15.16 pipeline. If you need a different radix,
-use <code>FR_CHRDX</code> on the inputs and outputs, or build a
-thin wrapper.</p>
+<p>These are regular <code>s32</code>-returning functions (not macros),
+new in 2.1.0. The multiply and divide take the radix as an argument,
+any radix 0..31; a radix above 31 returns 0. Results are rounded to
+nearest with ties away from zero, and the <code>_sat</code> forms clamp
+to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> instead
+of wrapping.</p>
 
 <table>
 <thead>
@@ -406,25 +413,79 @@ thin wrapper.</p>
 </thead>
 <tbody>
 <tr>
-  <td><code>s32 FR_FixMuls(s32 x, s32 y)</code></td>
-  <td><code>x</code>, <code>y</code>: s15.16</td>
-  <td><code>(x &times; y)</code> at s15.16</td>
-  <td>Promotes to <code>int64_t</code>, adds 0.5 LSB (<code>+0x8000</code>), shifts right by 16. <strong>Rounds to nearest.</strong> <strong>Wraps</strong> on overflow &mdash; no clamp. Use when you have a formal bound on the product.</td>
+  <td><code>s32 fr_mul(s32 x, s32 y, u16 radix)</code></td>
+  <td><code>x</code>, <code>y</code> at <code>radix</code></td>
+  <td><code>x &times; y</code> at <code>radix</code></td>
+  <td>64-bit product, rounded to nearest. <strong>Wraps</strong> on overflow. Use when you have a formal bound on the product.</td>
 </tr>
 <tr>
-  <td><code>s32 FR_FixMulSat(s32 x, s32 y)</code></td>
+  <td><code>s32 fr_mul_sat(s32 x, s32 y, u16 radix)</code></td>
   <td>as above</td>
   <td>as above</td>
-  <td>Same round-to-nearest, but clamps to <code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code> on over/underflow. Prefer by default.</td>
+  <td>Same rounding; clamps on overflow. Prefer by default.</td>
 </tr>
 <tr>
-  <td><code>s32 FR_FixAddSat(s32 x, s32 y)</code></td>
-  <td><code>x</code>, <code>y</code>: any signed s32 at the same radix (radix is not rescaled)</td>
-  <td>saturated sum at the same radix</td>
-  <td>Classic sign-watching saturating add: returns <code>FR_OVERFLOW_POS</code> or <code>FR_OVERFLOW_NEG</code> if adding two same-sign values would flip the sign.</td>
+  <td><code>s32 fr_add_sat(s32 x, s32 y)</code></td>
+  <td><code>x</code>, <code>y</code> at the same radix</td>
+  <td>saturated sum</td>
+  <td>No radix argument: addition does not depend on it.</td>
+</tr>
+<tr>
+  <td><code>s32 fr_sub_sat(s32 x, s32 y)</code></td>
+  <td>as above</td>
+  <td>saturated difference</td>
+  <td></td>
+</tr>
+<tr>
+  <td><code>s32 fr_neg_sat(s32 x)</code></td>
+  <td>any <code>s32</code></td>
+  <td><code>&minus;x</code></td>
+  <td><code>fr_neg_sat(INT32_MIN)</code> is <code>INT32_MAX</code> (plain <code>-x</code> is undefined there).</td>
+</tr>
+<tr>
+  <td><code>s32 fr_abs_sat(s32 x)</code></td>
+  <td>any <code>s32</code></td>
+  <td><code>|x|</code></td>
+  <td><code>fr_abs_sat(INT32_MIN)</code> is <code>INT32_MAX</code>. <code>FR_ABS</code> is a macro and undefined for <code>INT32_MIN</code>.</td>
+</tr>
+<tr>
+  <td><code>s32 fr_div_sat(s32 x, s32 y, u16 y_radix)</code></td>
+  <td><code>x</code> at any radix; <code>y</code> at <code>y_radix</code></td>
+  <td><code>x / y</code> at <code>x</code>&rsquo;s radix</td>
+  <td>Rounds to nearest, like <code>FR_DIV</code>, and saturates. <code>y == 0</code> returns <code>FR_OVERFLOW_POS</code> or <code>FR_OVERFLOW_NEG</code> by the sign of <code>x</code>; <code>0 / 0</code> returns 0.</td>
+</tr>
+<tr>
+  <td><code>s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)</code></td>
+  <td><code>x</code> at <code>in_radix</code></td>
+  <td><code>x</code> at <code>out_radix</code></td>
+  <td>See <em>Changing radix</em> above.</td>
 </tr>
 </tbody>
 </table>
+
+<p><strong>Migrating from 2.0.x.</strong> The radix-16 helpers were removed in 2.1.0:</p>
+
+<table>
+<thead><tr><th>2.0.x</th><th>2.1.0</th></tr></thead>
+<tbody>
+<tr><td><code>FR_FixMuls(x, y)</code></td><td><code>fr_mul(x, y, 16)</code>, or the radix your data actually uses</td></tr>
+<tr><td><code>FR_FixMulSat(x, y)</code></td><td><code>fr_mul_sat(x, y, 16)</code>, or the radix your data actually uses</td></tr>
+<tr><td><code>FR_FixAddSat(x, y)</code></td><td><code>fr_add_sat(x, y)</code></td></tr>
+</tbody>
+</table>
+
+<p>At radix 16 the results are the same, except an exact negative tie
+(product bits below the radix equal to exactly one half) now rounds
+away from zero, one LSB lower than 2.0.x.</p>
+
+<p><strong>Example:</strong></p>
+
+<pre><code>s32 a = I2FR(100, 12);              /* 100.0 at radix 12 */
+s32 b = I2FR(37, 12);               /*  37.0 at radix 12 */
+s32 c = fr_mul_sat(a, b, 12);       /* 3700.0 at radix 12 */
+s32 d = fr_div_sat(c, b, 12);       /*  100.0 at radix 12 */
+s32 e = fr_rescale_sat(c, 12, 20);  /* FR_OVERFLOW_POS: 3700 does not fit at radix 20 */
+</code></pre>
 
 <h2>Shift-only scaling macros</h2>
 
@@ -659,7 +720,8 @@ take plain integer degrees &mdash; the trailing <em>I</em> denotes
 treat the degree value as <em>fixed-point</em>, so you can pass
 fractional degrees like 42.375&deg;. The uppercase names
 <code>FR_Sin</code>, <code>FR_Cos</code>, and <code>FR_Tan</code>
-are legacy aliases that map to the same functions.</p>
+are legacy aliases that map to the same functions. They are kept for
+compatibility; new code should use the <code>fr_</code> names.</p>
 
 <table>
 <thead><tr><th>Symbol</th><th>Signature</th><th>Kind</th></tr></thead>
@@ -698,10 +760,16 @@ precision independently of the input radix.</p>
 <tbody>
 <tr><td><code>FR_atan</code></td><td><code>s32 FR_atan(s32 input, u16 radix, u16 out_radix)</code></td><td>[&minus;&pi;/2, +&pi;/2] radians at <code>out_radix</code>. <code>input</code> interpreted at <code>radix</code>.</td></tr>
 <tr><td><code>FR_atan2</code></td><td><code>s32 FR_atan2(s32 y, s32 x, u16 out_radix)</code></td><td>Full-circle [&minus;&pi;, +&pi;] radians at <code>out_radix</code>.</td></tr>
-<tr><td><code>FR_asin</code></td><td><code>s32 FR_asin(s32 input, u16 radix, u16 out_radix)</code></td><td>[&minus;&pi;/2, +&pi;/2] radians at <code>out_radix</code>. Returns <code>FR_DOMAIN_ERROR</code> for |input| &gt; 1.</td></tr>
-<tr><td><code>FR_acos</code></td><td><code>s32 FR_acos(s32 input, u16 radix, u16 out_radix)</code></td><td>[0, +&pi;] radians at <code>out_radix</code>. Same domain check as <code>FR_asin</code>.</td></tr>
+<tr><td><code>FR_asin</code></td><td><code>s32 FR_asin(s32 input, u16 radix, u16 out_radix)</code></td><td>[&minus;&pi;/2, +&pi;/2] radians at <code>out_radix</code>. An input outside [&minus;1, 1] is clamped, so an input of 2.0 returns &pi;/2.</td></tr>
+<tr><td><code>FR_acos</code></td><td><code>s32 FR_acos(s32 input, u16 radix, u16 out_radix)</code></td><td>[0, +&pi;] radians at <code>out_radix</code>. Clamps like <code>FR_asin</code>.</td></tr>
 </tbody>
 </table>
+
+<p>All four work at every input and output radix 0..31 (since 2.1.0;
+2.0.x overflowed at output radix 30&ndash;31). A result that does not
+fit at <code>out_radix</code>, such as &pi; at radix 30, saturates to
+<code>FR_OVERFLOW_POS</code> / <code>FR_OVERFLOW_NEG</code>. A radix
+above 31 returns 0.</p>
 
 <p><strong>Note:</strong> To convert the radian result to degrees, use
 <code>FR_RAD2DEG</code>.</p>
@@ -750,13 +818,13 @@ radix. <code>FR_ln</code> and <code>FR_log10</code> multiply the
   <td><code>FR_ln</code></td>
   <td>Same shape as <code>FR_log2</code>.</td>
   <td><code>s32</code> at radix <code>out_r</code>. Natural log.</td>
-  <td>Same domain; returns <code>FR_LOG2MIN</code> for <code>input &le; 0</code>. Internally computed as <code>FR_log2(x) &times; ln(2)</code>.</td>
+  <td>Same domain; returns <code>FR_LOG2MIN</code> for <code>input &le; 0</code>. Internally computed as log2(x) &times; ln(2).</td>
 </tr>
 <tr>
   <td><code>FR_log10</code></td>
   <td>Same shape as <code>FR_log2</code>.</td>
   <td><code>s32</code> at radix <code>out_r</code>. Common log.</td>
-  <td>Same domain; returns <code>FR_LOG2MIN</code> for <code>input &le; 0</code>. Internally computed as <code>FR_log2(x) / log2(10)</code>.</td>
+  <td>Same domain; returns <code>FR_LOG2MIN</code> for <code>input &le; 0</code>. Internally computed as log2(x) / log2(10).</td>
 </tr>
 </tbody>
 </table>
@@ -817,12 +885,13 @@ expensive.</p>
   <td>Macro</td>
   <td>Same as <code>FR_pow2</code>.</td>
   <td><code>s32</code> at <code>radix</code>.</td>
-  <td><code>FR_pow2</code> of <code>input &times; log2(e)</code>, the product
-      formed with a radix-28 constant (~9 digits) like <code>FR_MULK28</code>,
-      kept in the <code>s32</code> range so very large inputs give
-      <code>FR_OVERFLOW_POS</code> / 0 instead of wrapping. The exponent is
-      rounded at the input radix, so accuracy follows the radix:
-      &asymp; 0.003% at radix 16, &asymp; 2% at radix 4.</td>
+  <td><code>fr_pow2_mulk28(input, FR_kLOG2E_28, radix)</code>:
+      <code>FR_pow2</code> of <code>input &times; log2(e)</code>, the product
+      formed with a radix-28 constant (~9 digits) and kept in 64 bits, so
+      very large inputs give <code>FR_OVERFLOW_POS</code> / 0 instead of
+      wrapping. &asymp; 0.003% at radix 16; at low radix the error is set
+      by the output LSB (2.0.x rounded the exponent at the input radix:
+      e<sup>13</sup> at radix 1 gave 2<sup>19</sup>).</td>
 </tr>
 <tr>
   <td><code>FR_POW10</code></td>
@@ -858,9 +927,17 @@ expensive.</p>
   <td><code>s32 x</code>, radix-28 constant <code>k</code></td>
   <td><code>s32</code> at the same radix as <code>x</code>.</td>
   <td>Multiplies a fixed-point value by a radix-28 constant using a
-      64-bit intermediate. Rounds to nearest. Used internally by
-      <code>FR_EXP</code>, <code>FR_POW10</code>, <code>FR_ln</code>,
-      <code>FR_log10</code>.</td>
+      64-bit intermediate. Rounds to nearest.</td>
+</tr>
+<tr>
+  <td><code>fr_pow2_mulk28</code></td>
+  <td>Function</td>
+  <td><code>s32 x</code> at <code>radix</code>, radix-28 constant <code>k</code>, <code>u16 radix</code></td>
+  <td><code>s32</code> at <code>radix</code>.</td>
+  <td>2<sup>x&middot;k</sup> with the exponent <code>x&middot;k</code> kept in
+      64 bits. The function behind <code>FR_EXP</code> and
+      <code>FR_POW10</code>; use it for other bases, e.g.
+      <code>k = log2(b)</code> at radix 28. New in 2.1.0.</td>
 </tr>
 </tbody>
 </table>
@@ -1193,8 +1270,10 @@ rotated or sheared.</p>
 <tr>
   <td><code>FR_Matrix2D_CPT(u16 radix = FR_MAT_DEFPREC)</code></td>
   <td>Constructor. <code>FR_MAT_DEFPREC = 8</code>, so the default
-      is a radix-8 matrix. Calls <code>ID()</code> to load the
-      identity.</td>
+      is a radix-8 matrix. The radix is 0..30
+      (<code>FR_MAT_MAXRADIX</code>), so the identity&rsquo;s 1.0 fits;
+      a larger radix is replaced by <code>FR_MAT_DEFPREC</code>. Calls
+      <code>ID()</code> to load the identity.</td>
 </tr>
 <tr>
   <td><code>void ID()</code></td>
@@ -1202,7 +1281,7 @@ rotated or sheared.</p>
 </tr>
 <tr>
   <td><code>void set(s32 a00, s32 a01, s32 a02, s32 a10, s32 a11, s32 a12, u16 nRadix = FR_MAT_DEFPREC)</code></td>
-  <td>Set all six elements and the radix in one call.</td>
+  <td>Set all six elements and the radix in one call. Same radix rule as the constructor.</td>
 </tr>
 <tr>
   <td><code>bool checkfast()</code></td>
@@ -1255,20 +1334,25 @@ rotated or sheared.</p>
 </tr>
 <tr>
   <td><code>void add(const FR_Matrix2D_CPT *pAdd)</code></td>
-  <td>Pointer to source matrix (same radix).</td>
-  <td>Element-wise <code>this += *pAdd</code>.</td>
+  <td>Pointer to source matrix (any radix).</td>
+  <td>Element-wise <code>this += *pAdd</code>. <code>pAdd</code> is first
+      aligned to this matrix&rsquo;s radix; each sum saturates.</td>
 </tr>
 <tr>
   <td><code>void sub(const FR_Matrix2D_CPT *pSub)</code></td>
-  <td>Pointer to source matrix (same radix).</td>
-  <td>Element-wise <code>this &minus;= *pSub</code>.</td>
+  <td>Pointer to source matrix (any radix).</td>
+  <td>Element-wise <code>this &minus;= *pSub</code>, aligned and
+      saturated the same way.</td>
 </tr>
 <tr>
   <td><code>operator=</code>, <code>operator+=</code>,
       <code>operator&minus;=</code>, <code>operator*=</code></td>
   <td>Reference to another matrix (or <code>s32</code> scalar for
       <code>*=</code>).</td>
-  <td>Idiomatic C++ convenience wrappers around the above.</td>
+  <td>Idiomatic C++ convenience wrappers around the above. The
+      <code>*=</code> scalar is read at the matrix radix:
+      <code>m *= I2FR(2, m.radix)</code> doubles every element, with
+      <code>fr_mul_sat</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -1282,26 +1366,38 @@ rotated or sheared.</p>
   <td><code>s32 det()</code></td>
   <td>None</td>
   <td><code>s32</code> at the matrix radix</td>
-  <td>Computes the determinant of the upper-left 2&times;2 block
-      (the affine translation does not contribute). Worth checking
-      for zero before calling <code>inv()</code>.</td>
+  <td>Determinant of the upper-left 2&times;2 block (the affine
+      translation does not contribute). The two products and their
+      difference are formed in 64 bits, then rounded once and
+      saturated, so <code>[[200, 199], [200, 200]]</code> at radix 16
+      gives exactly 200.</td>
 </tr>
 <tr>
   <td><code>bool inv(FR_Matrix2D_CPT *nInv)</code></td>
   <td>Pointer to a <em>different</em> destination matrix</td>
-  <td><code>true</code> on success, <code>false</code> on singular
-      or aliased (<code>nInv == this</code>)</td>
-  <td>Out-of-place inverse; the source is preserved.</td>
+  <td><code>true</code> on success; <code>false</code> if singular,
+      aliased (<code>nInv == this</code>), or if an element of the
+      inverse does not fit at the matrix radix</td>
+  <td>Out-of-place inverse; the source is preserved. It divides by the
+      exact 64-bit determinant, so a matrix whose <code>det()</code>
+      rounds to 0 can still invert. On <code>false</code>,
+      <code>*nInv</code> is unchanged.</td>
 </tr>
 <tr>
   <td><code>bool inv()</code></td>
   <td>None</td>
-  <td><code>true</code> on success, <code>false</code> on singular</td>
-  <td>In-place inverse. Cheaper than the out-of-place form if you
-      don&rsquo;t need the original.</td>
+  <td><code>true</code> on success, <code>false</code> as above</td>
+  <td>In-place inverse. On <code>false</code> the matrix is
+      unchanged.</td>
 </tr>
 </tbody>
 </table>
+
+<p>Since 2.1.0 every method honors the matrix radix. In 2.0.x
+<code>det()</code>, <code>inv()</code> and <code>operator*=</code>
+assumed radix 16, <code>add</code> / <code>sub</code> ignored a
+different radix, and <code>setrotate</code> misbehaved above radix
+16.</p>
 
 <h3>Point transforms</h3>
 
@@ -1366,6 +1462,8 @@ anything else without wrapping them.</p>
 methods to skip the cross-term multiply-adds when <code>m01</code>
 and <code>m10</code> are both zero (pure scale / translate), saving
 two multiplies per point.</p>
+
+<p><strong>Range.</strong> The point transforms and <code>XlateI</code> compute in <code>s32</code> with no saturation. Keep <code>|x &times; m|</code> plus the translation within <code>s32</code>: for a unit-scale matrix, <code>|x| &lt; 2<sup>31 &minus; radix</sup></code>.</p>
 
 <h2 id="formatted-output">Formatted output</h2>
 

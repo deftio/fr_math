@@ -32,7 +32,10 @@ CMake build.
 | `make test-shift` | Every suite rebuilt with clang and the shift-overflow checker in `tests/ubsan_shift_check.c`. |
 | `make test-print` | Checks formatting and parsing against reference results at radix 0..31. Sweeps every `s16` value and every `s16` pattern in the top 16 bits, tests truncation and rounding at `prec` 0..12, and runs 2,000,000 seeded random cases (part of `make test`, ~15 s). A failure prints its seed: `./build/test_print --seed <seed>`. |
 | `make test-print-s32` | Adds every one of the 2^32 inputs to `FR_printNumF` at radix 31, truncated and rounded (~30 min). |
-| `make fuzz` | Coverage-guided fuzzing of the print and parse functions with libFuzzer, ASan and UBSan (`FUZZ_TIME=60` seconds by default). Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (`FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang`). |
+| `make test-saturation` | Radix-aware and saturating arithmetic, conversion macros and high-radix transcendentals (part of `make test`, ~20 s). `make test-saturation-full` adds every `s16` × `s16` multiply at radix 0..16. |
+| `make test-sketches` | Builds and runs the Arduino sketches on the host (part of `make test`). |
+| `make fuzz` | Coverage-guided fuzzing with libFuzzer, ASan and UBSan: `fuzz-print` (print and parse functions) and `fuzz-arith` (arithmetic, conversion macros, transcendentals and the 2D class), `FUZZ_TIME=60` seconds each by default. Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (`FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang`). |
+| `make check-docs` | Checks every documented signature and call in the docs against the headers (`scripts/check_doc_signatures.py`, needs python3; CI runs it). |
 | `make coverage` | Build with `-ftest-coverage -fprofile-arcs`, run tests, emit lcov report. |
 | `make clean` | Remove `build/`. |
 | `make cleanall` | Remove `build/` plus editor backups. |
@@ -101,7 +104,7 @@ The test sources are in `tests/`. `make test` runs these suites.
 
 | Binary | What it checks |
 | --- | --- |
-| `fr_test` | Radix conversions, `FR_ADD`, `FR_FixMuls`, rounding (legacy harness). |
+| `fr_test` | Radix conversions, `FR_ADD`, `fr_mul`, rounding (legacy harness). |
 | `test_comprehensive` | Trig (degree, radian, BAM), log/exp, sqrt, hypot. |
 | `test_2d` | 2D transforms, determinants, inverses. |
 | `test_overflow` | Overflow sentinels, saturation, edge radixes. |
@@ -111,6 +114,8 @@ The test sources are in `tests/`. `make test` runs these suites.
 | `test_arduino_compat` | Arduino build compatibility: compiles the headers as ESP32-style and AVR/USBAPI-style cores would (both include orders), plus type-size checks (issue #11). |
 | `test_exhaustive` | Every input, every radix 0..16, every function, with per-function error budgets; nothing skipped (zero crossings, poles, domain edges, both ends of `s32`). |
 | `test_print` | Print and parse checks across radix 0..31, plus seeded random cases. |
+| `test_saturation` | `fr_mul`, the `_sat` family, `FR_CHRDX`, `FR_INT`, `FR_NUM` and the pi constants against exact integer references at every radix 0..31, and the inverse trig, log and power functions at every input/output radix pair (~10 billion checks, ~20 s). |
+| Arduino sketches | `make test-sketches` builds every `examples/*/*.ino` on the host with a small Arduino shim (`tests/arduino_host.h`) and runs it. |
 
 The suite covers **99%** of the library source lines and every
 mathematically reachable branch. The remainder is defensive code

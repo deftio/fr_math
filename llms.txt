@@ -70,11 +70,19 @@ FR_INTERP(x0, x1, d, p) // linear interpolation
 
 ## Functions
 
-### Multiplication (saturating)
+### Multiplication and saturating arithmetic (since 2.1.0)
 ```c
-s32 FR_FixMuls(s32 x, s32 y);    // signed multiply, round-to-nearest
-s32 FR_FixMulSat(s32 x, s32 y);  // signed multiply, saturating
-s32 FR_FixAddSat(s32 x, s32 y);  // signed add, saturating
+// radix 0..31 (above 31 returns 0); round to nearest, ties away from zero
+s32 fr_mul(s32 x, s32 y, u16 radix);        // x*y at radix, wraps on overflow
+s32 fr_mul_sat(s32 x, s32 y, u16 radix);    // x*y at radix, saturating
+s32 fr_add_sat(s32 x, s32 y);               // same radix, saturating
+s32 fr_sub_sat(s32 x, s32 y);               // same radix, saturating
+s32 fr_neg_sat(s32 x);                      // -x, INT32_MIN -> INT32_MAX
+s32 fr_abs_sat(s32 x);                      // |x|, INT32_MIN -> INT32_MAX
+s32 fr_div_sat(s32 x, s32 y, u16 y_radix);  // x/y at x's radix; y==0 saturates by sign of x, 0/0 = 0
+s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix); // radix change, rounded, saturating
+// Removed in 2.1.0: FR_FixMuls(x,y) -> fr_mul(x,y,16); FR_FixMulSat(x,y) -> fr_mul_sat(x,y,16);
+//                   FR_FixAddSat(x,y) -> fr_add_sat(x,y)
 ```
 
 ### Trigonometry

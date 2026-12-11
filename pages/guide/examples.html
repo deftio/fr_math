@@ -176,7 +176,7 @@ shift-only rescale).</p>
 radix. Passing two will not compile. The conversion constant
 <code>20</code> for amplitude-to-dB is multiplied by shifting
 because <code>20 = 16 + 4</code>, which is cheaper than calling
-<code>FR_FixMuls</code> on a tiny constant.</p>
+<code>fr_mul</code> on a tiny constant.</p>
 
 <pre><code class="language-c">#include &lt;stdio.h&gt;
 #include "FR_math.h"

@@ -800,7 +800,17 @@ s32 fr_tan_deg(s32 deg, u16 radix)
  */
 
 /* Clamp a wide value to the s32 range [FR_OVERFLOW_NEG, FR_OVERFLOW_POS]. */
-static s32 fr_clamp_s64(s64 v)
+/* Keep the shared 64-bit helpers out of line: inlined at every call site,
+ * their 64-bit shifts cost kilobytes on 8- and 16-bit cores. */
+#if defined(__GNUC__) || defined(__clang__)
+#define FR_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define FR_NOINLINE __declspec(noinline)
+#else
+#define FR_NOINLINE
+#endif
+
+FR_NOINLINE static s32 fr_clamp_s64(s64 v)
 {
 	if (v > (s64)0x7fffffff)
 		return FR_OVERFLOW_POS;
@@ -826,7 +836,7 @@ static s32 fr_wrap32(s64 v)
 
 /* v / 2^r rounded to nearest, ties away from zero. r is 0..62 and
  * |v| < 2^63 - 2^62, which every caller guarantees. */
-static s64 fr_round_shift(s64 v, u16 r)
+FR_NOINLINE static s64 fr_round_shift(s64 v, u16 r)
 {
 	s64 half;
 	if (r == 0)
@@ -841,7 +851,7 @@ static s64 fr_round_shift(s64 v, u16 r)
  * FR_CHRDX rounding: narrowing floors, widening is exact. Used where a
  * 2.0.x result went through FR_CHRDX and overflowed s32 when widening;
  * results that fit are unchanged. */
-static s64 fr_chrdx_wide(s64 v, u16 from, u16 to)
+FR_NOINLINE static s64 fr_chrdx_wide(s64 v, u16 from, u16 to)
 {
 	if (from >= to)
 		return v >> (from - to);

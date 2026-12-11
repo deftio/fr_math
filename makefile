@@ -72,6 +72,7 @@ help:
 	@echo "  test-saturation  Radix-aware/saturating arithmetic, macros, high-radix transcendentals (~20 s)"
 	@echo "  test-saturation-full  Also every s16 x s16 multiply at radix 0..16 (minutes)"
 	@echo "  test-sketches    Build and run the Arduino sketches on the host"
+	@echo "  check-docs       Check documented signatures against the headers (python3)"
 	@echo "  fuzz             fuzz-print and fuzz-arith, FUZZ_TIME seconds each (clang + libFuzzer)"
 	@echo "  fuzz-print       libFuzzer run on the print/parse functions"
 	@echo "  fuzz-arith       libFuzzer run on arithmetic, macros, transcendentals and 2D"
@@ -235,6 +236,13 @@ test-sketches: dirs
 	@grep -q "a \* b = 3700" $(BUILD_DIR)/sketch_basic-math.out || \
 	  { echo "  FAIL: basic-math did not print a * b = 3700"; exit 1; }
 	@echo "  basic-math prints a * b = 3700: PASS"
+
+# Documented signatures and call arities in docs/, pages/, README.md,
+# llms.txt and agents.md checked against the headers
+# (scripts/check_doc_signatures.py; needs python3).
+.PHONY: check-docs
+check-docs:
+	@python3 scripts/check_doc_signatures.py
 
 # Print and parse tests (tests/test_print.c): FR_printNumF/D/H, their
 # _ctx forms and FR_numstr against an independent reference (exact libc

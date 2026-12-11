@@ -60,7 +60,7 @@ number of fractional bits available.
 
 | Area | Functions |
 | --- | --- |
-| Arithmetic | FR_ADD, FR_SUB, FR_DIV, FR_DIV32, FR_MOD, FR_FixMuls, FR_FixMulSat, FR_CHRDX |
+| Arithmetic | FR_ADD, FR_SUB, FR_DIV, FR_DIV32, FR_MOD, fr_mul, fr_mul_sat, fr_add_sat, fr_sub_sat, fr_div_sat, fr_rescale_sat, FR_CHRDX |
 | Utility | FR_MIN, FR_MAX, FR_CLAMP, FR_ABS, FR_SGN |
 | Trig (degree) | fr_sin_deg, fr_cos_deg, fr_tan_deg, FR_SinI, FR_CosI, FR_TanI |
 | Trig (radian/BAM) | fr_sin, fr_cos, fr_tan, fr_sin_bam, fr_cos_bam, fr_tan_bam |

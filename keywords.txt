@@ -11,9 +11,15 @@ fr_adsr_t	KEYWORD1
 #######################################
 # Functions (KEYWORD2)
 #######################################
-FR_FixMuls	KEYWORD2
-FR_FixMulSat	KEYWORD2
-FR_FixAddSat	KEYWORD2
+fr_mul	KEYWORD2
+fr_mul_sat	KEYWORD2
+fr_add_sat	KEYWORD2
+fr_sub_sat	KEYWORD2
+fr_neg_sat	KEYWORD2
+fr_abs_sat	KEYWORD2
+fr_div_sat	KEYWORD2
+fr_rescale_sat	KEYWORD2
+fr_pow2_mulk28	KEYWORD2
 fr_sin_deg	KEYWORD2
 fr_cos_deg	KEYWORD2
 fr_tan_deg	KEYWORD2

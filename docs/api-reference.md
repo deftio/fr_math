@@ -78,7 +78,7 @@ and in return get float-like ergonomics with integer-only codegen.
 | --- | --- | --- |
 | `FR_OVERFLOW_POS` | `0x7FFFFFFF` (`INT32_MAX`) | Saturating ops when the true result exceeds `+2^31`. |
 | `FR_OVERFLOW_NEG` | `0x80000000` (`INT32_MIN`) | Saturating ops when the true result is below `−2^31`. |
-| `FR_DOMAIN_ERROR` | `0x80000000` (`INT32_MIN`) | Functions with an invalid input, e.g. `FR_sqrt(-1)`, `FR_log2(0)`, `FR_asin(2.0)`. **Shares the bit pattern of `FR_OVERFLOW_NEG`**, so don't mix a `≤ FR_OVERFLOW_NEG` check with a domain check — test for the exact sentinel. |
+| `FR_DOMAIN_ERROR` | `0x80000000` (`INT32_MIN`) | `FR_sqrt` with a negative input. (The logarithms return `FR_LOG2MIN` for an input of zero or less; `FR_asin` / `FR_acos` clamp an input outside [−1, 1].) **Shares the bit pattern of `FR_OVERFLOW_NEG`**, so don't mix a `≤ FR_OVERFLOW_NEG` check with a domain check — test for the exact sentinel. |
 | `FR_TRIG_MAXVAL` | `0x7FFFFFFF` (`INT32_MAX`) | Tangent saturation ceiling. Returned by `fr_tan_bam`, `fr_tan`, `fr_tan_deg`, and `FR_TanI` when the angle is near a pole (90° + k·180°). |
 | `FR_TRIG_MINVAL` | `-FR_TRIG_MAXVAL` | Tangent saturation floor. Negative-side pole saturation. |
 
@@ -120,9 +120,9 @@ so call sites read as intent:
 | --- | --- | --- | --- |
 | `I2FR(i, r)` | `i`: integer; `r`: target radix in bits | `s32` at radix `r` | `(i) << (r)`. No bounds check. Use when you know `|i|` fits in `32 − r` signed bits. |
 | `FR2I(x, r)` | `x`: fixed-point at radix `r` | integer | `(x) >> (r)`. Truncates toward **−∞** (C's signed shift). `FR2I(-1, 4) == -1`, not 0. |
-| `FR_INT(x, r)` | `x`: fixed-point at radix `r` | integer | Truncates toward **zero**. `FR_INT(-1, 4) == 0`. Useful when you want C's normal integer-cast behavior. |
-| `FR_NUM(i, f, d, r)` | `i`: integer part; `f`: decimal fraction digits; `d`: number of digits in `f`; `r`: target radix | `s32` at radix `r` | Build a fixed-point literal from decimal. `FR_NUM(12, 34, 2, 10)` is 12.34 at s.10. Rounds toward zero; for round-to-nearest, add half an LSB at the call site. |
-| `FR_numstr(s, r)` | `s`: null-terminated decimal string (e.g. `"3.14159"`); `r`: target radix | `s32` at radix `r` | Runtime string-to-fixed-point parser (inverse of `FR_printNumF`). Handles signs, leading whitespace, and leading-zero fractions like `"0.05"`. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input, or for a radix above 31. Out-of-range values saturate to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` (as `FR_FixMulSat` does); `"-32768"` at radix 16 is exactly `INT32_MIN`. |
+| `FR_INT(x, r)` | `x`: fixed-point at radix `r` | integer | Truncates toward **zero**. `FR_INT(-1, 4) == 0`. Useful when you want C's normal integer-cast behavior. Defined for every `s32`, including `INT32_MIN` (since 2.1.0). |
+| `FR_NUM(i, f, d, r)` | `i`: integer part; `f`: decimal fraction digits; `d`: number of digits in `f` (0..9); `r`: target radix | `s32` at radix `r` | Build a fixed-point literal from decimal. `FR_NUM(12, 34, 2, 10)` is 12.34 at s.10. Rounds toward zero; for round-to-nearest, add half an LSB at the call site. The fraction is scaled in 64 bits, so it works at every radix 0..31 where the value fits (2.0.x overflowed for `f << r ≥ 2^31`). Still a constant expression for constant arguments. |
+| `FR_numstr(s, r)` | `s`: null-terminated decimal string (e.g. `"3.14159"`); `r`: target radix | `s32` at radix `r` | Runtime string-to-fixed-point parser (inverse of `FR_printNumF`). Handles signs, leading whitespace, and leading-zero fractions like `"0.05"`. Up to 9 fractional digits. No malloc, no strtod, no libm. Returns 0 for NULL or empty input, or for a radix above 31. Out-of-range values saturate to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` (as `fr_mul_sat` does); `"-32768"` at radix 16 is exactly `INT32_MIN`. |
 | `FR2D(x, r)` | `x`: fixed-point at radix `r` | `double` | Debug-only: `x / (double)(1 << r)`. Pulls in `libm` — compile it out of release builds. |
 | `D2FR(d, r)` | `d`: `double`; `r`: target radix | `s32` at radix `r` | Debug-only: `(s32)(d * (1 << r))`. Same caveat as above. |
 
@@ -130,7 +130,8 @@ so call sites read as intent:
 
 | Macro | Inputs | Output | Notes |
 | --- | --- | --- | --- |
-| `FR_CHRDX(x, r_cur, r_new)` | `x`: fixed-point value at radix `r_cur` | same value at radix `r_new` | Expands to `(x) >> (r_cur-r_new)` if shrinking, or `(x) << (r_new-r_cur)` if growing. Growing is lossless; shrinking loses the bottom (`r_cur−r_new`) fractional bits. No rounding. |
+| `FR_CHRDX(x, r_cur, r_new)` | `x`: fixed-point value at radix `r_cur` | same value at radix `r_new` | Expands to `(x) >> (r_cur-r_new)` if shrinking, or `(x) << (r_new-r_cur)` if growing. Shrinking floors (loses the bottom `r_cur−r_new` bits, no rounding); growing does not saturate, so the value must fit at the new radix. The radixes are compared before they are subtracted, so `u16` radix arguments work on 16-bit-`int` targets such as AVR (2.0.x always shifted right there). |
+| `s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)` | `x` at `in_radix` | same value at `out_radix` | Function. Rounds to nearest (ties away from zero) when narrowing, and saturates to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` when widening overflows. Radixes 0..31; otherwise returns 0. |
 
 ### Fractional part, floor, ceiling
 
@@ -140,7 +141,7 @@ so call sites read as intent:
 | `FR_FRACS(x, xr, nr)` | `x`: at radix `xr`; `nr`: destination radix | fractional part at radix `nr` | Convenience wrapper: fractional part of `x`, rescaled to `nr`. |
 | `FR_FLOOR(x, r)` | `x`: fixed-point at radix `r` | same value at radix `r` with fractional bits cleared | Integer part only, but the result stays at radix `r` so you can keep using it in the same pipeline. |
 | `FR_CEIL(x, r)` | as above | as above | Same idea, rounds up. |
-| `FR_ABS(x)` | any signed integer or fixed-point | same type, non-negative | Conditional: `((x) < 0 ? -(x) : (x))`. Evaluates `x` twice — don't pass an expression with side effects. |
+| `FR_ABS(x)` | any signed integer or fixed-point | same type, non-negative | Conditional: `((x) < 0 ? -(x) : (x))`. Evaluates `x` twice — don't pass an expression with side effects. Undefined for `INT32_MIN` (−`INT32_MIN` does not fit); use `fr_abs_sat` when the input is not bounded. |
 | `FR_SGN(x)` | any signed integer or fixed-point | 0 or −1 | Arithmetic shift of the sign bit. Returns 0 for `x ≥ 0` and `−1` for `x < 0`. *Not* the classic `−1/0/+1` sign function. |
 | `FR_ISPOW2(x)` | any integer | 0 or nonzero | Classic `x & (x-1)` trick. Returns nonzero when `x` is a power of two (including 0). |
 
@@ -148,7 +149,7 @@ so call sites read as intent:
 
 | Macro | Inputs | Output | Notes |
 | --- | --- | --- | --- |
-| `FR_INTERP(x0, x1, delta, prec)` | `x0`, `x1`: endpoints (any radix, same radix as each other); `delta`: blend at radix `prec` in [0, 1]; `prec`: radix of `delta` | Same radix as `x0`/`x1` | `x0 + ((x1 - x0) * delta) >> prec`. Linear lerp. Extrapolates outside `[0, 1]`; you own the overflow check. |
+| `FR_INTERP(x0, x1, delta, prec)` | `x0`, `x1`: endpoints (any radix, same radix as each other); `delta`: blend at radix `prec` in [0, 1]; `prec`: radix of `delta` | Same radix as `x0`/`x1` | `x0 + ((x1 - x0) * delta) >> prec`. Linear lerp. Extrapolates outside `[0, 1]`; you own the overflow check. The product `(x1 − x0) × delta` is formed in the operands' type, so keep `\|x1 − x0\| × 2^prec` within `s32`. |
 | `FR_INTERPI(x0, x1, delta, prec)` | as above, but `delta` is unsigned and masked into `[0, (1<<prec))` | as above | The "I" version forces `delta` into range, so it's safer when `delta` comes from an untrusted upstream (e.g. a running counter). |
 
 ## Utility macros
@@ -158,8 +159,8 @@ so call sites read as intent:
 | `FR_MIN(a, b)` | Two values of the same type | The smaller of the two | Evaluates each argument once. |
 | `FR_MAX(a, b)` | Two values of the same type | The larger of the two | Evaluates each argument once. |
 | `FR_CLAMP(x, lo, hi)` | `x`: value; `lo`, `hi`: bounds | `x` clamped to `[lo, hi]` | Equivalent to `FR_MIN(FR_MAX(x, lo), hi)`. |
-| `FR_DIV(x, xr, y, yr)` | `x`: numerator at radix `xr`; `y`: denominator at radix `yr` | `s32` at radix `xr` | Pre-scales the numerator in a 64-bit intermediate and **rounds to nearest** (adds half the divisor before truncating, with correct sign handling). Worst-case error ≤ 0.5 LSB. Works correctly across the full Q16.16 range. |
-| `FR_DIV_TRUNC(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s64)(x) << (yr)) / (s32)(y)`. Truncating division (rounds toward zero). This was the behavior of `FR_DIV` in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable. |
+| `FR_DIV(x, xr, y, yr)` | `x`: numerator at radix `xr`; `y`: denominator at radix `yr` | `s32` at radix `xr` | Pre-scales the numerator in a 64-bit intermediate and **rounds to nearest** (adds half the divisor before truncating, with correct sign handling). Worst-case error ≤ 0.5 LSB. Works correctly across the full Q16.16 range. A zero divisor is undefined behavior and the quotient is not clamped; use `fr_div_sat` when either can happen. |
+| `FR_DIV_TRUNC(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s64)(x) << (yr)) / (s32)(y)`. Truncating division (rounds toward zero). This was the behavior of `FR_DIV` in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable. Same zero-divisor and overflow limits as `FR_DIV`. |
 | `FR_DIV32(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s32)(x) << (yr)) / (s32)(y)`. 32-bit-only truncating path — requires `|x| < 2^(31 − yr)` to avoid overflow in the intermediate shift. Use on tiny targets (PIC, AVR, 8051) where 64-bit ops pull in unwanted compiler runtime code. |
 | `FR_MOD(x, y)` | `x`, `y`: same radix | remainder at the same radix | `(x) % (y)`. Standard C remainder semantics. |
 
@@ -167,10 +168,10 @@ so call sites read as intent:
 
 FR_Math splits arithmetic into three flavors. The
 **macros** (`FR_ADD`, `FR_SUB`)
-are mixed-radix, inline, and wrap on overflow. The **s.16
-helper functions** (`FR_FixMuls`,
-`FR_FixMulSat`, `FR_FixAddSat`) are hardcoded
-to radix 16, emit `int64_t` intermediates, and optionally
+are mixed-radix, inline, and wrap on overflow. The **functions**
+(`fr_mul`, `fr_mul_sat`, `fr_add_sat` and the rest of the `_sat`
+family) take the radix as an argument, use `int64_t`
+intermediates, round to nearest, and the `_sat` forms
 saturate. And the **scalar macros**
 (`FR_ABS`, `FR_SGN`) listed above in the
 conversions section handle sign.
@@ -185,8 +186,8 @@ use `a + b`. Think of them as "`x += realign(y)`".
 
 | Macro | Inputs | Output | Effect / precision |
 | --- | --- | --- | --- |
-| `FR_ADD(x, xr, y, yr)` | `x`: lvalue at radix `xr`; `y`: value at radix `yr` | `x` is updated in place, still at radix `xr` | `x += FR_CHRDX(y, yr, xr)`. If `yr > xr`, the bottom `yr − xr` bits of `y` are lost. **Wraps on overflow** — use a wider register or `FR_FixAddSat` when the sum can exceed range. |
-| `FR_SUB(x, xr, y, yr)` | as above | as above | Same semantics with subtraction. Wraps on overflow. |
+| `FR_ADD(x, xr, y, yr)` | `x`: lvalue at radix `xr`; `y`: value at radix `yr` | `x` is updated in place, still at radix `xr` | `x += FR_CHRDX(y, yr, xr)`. If `yr > xr`, the bottom `yr − xr` bits of `y` are lost. **Wraps on overflow** — use a wider register, or `fr_rescale_sat` and `fr_add_sat`, when the sum can exceed range. |
+| `FR_SUB(x, xr, y, yr)` | as above | as above | Same semantics with subtraction. Wraps on overflow; use `fr_sub_sat` for a saturating difference. |
 
 **Gotcha:**
 `FR_ADD(i, ir, j, jr)` is not generally equal to
@@ -205,19 +206,46 @@ FR_ADD(a, 4, b, 8);    /* a now holds 5.0 at s.4 = 80                      */
                        /* losing the bottom 4 fractional bits of b.        */
 ```
 
-### Saturating radix-16 helpers
+### Multiply and saturating functions
 
-These are regular `s32`-returning functions (not
-macros), and they are **hardcoded to radix 16**. Use
-them for the common s15.16 pipeline. If you need a different radix,
-use `FR_CHRDX` on the inputs and outputs, or build a
-thin wrapper.
+These are regular `s32`-returning functions (not macros), new in
+2.1.0. The multiply and divide take the radix as an argument, any
+radix 0..31; a radix above 31 returns 0. Results are rounded to
+nearest with ties away from zero, and the `_sat` forms clamp to
+`FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` instead of wrapping.
 
 | Function | Inputs | Output | Precision / saturation |
 | --- | --- | --- | --- |
-| `s32 FR_FixMuls(s32 x, s32 y)` | `x`, `y`: s15.16 | `(x × y)` at s15.16 | Promotes to `int64_t`, adds 0.5 LSB (`+0x8000`), shifts right by 16. **Rounds to nearest.** **Wraps** on overflow — no clamp. Use when you have a formal bound on the product. |
-| `s32 FR_FixMulSat(s32 x, s32 y)` | as above | as above | Same round-to-nearest, but clamps to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG` on over/underflow. Prefer by default. |
-| `s32 FR_FixAddSat(s32 x, s32 y)` | `x`, `y`: any signed s32 at the same radix (radix is not rescaled) | saturated sum at the same radix | Classic sign-watching saturating add: returns `FR_OVERFLOW_POS` or `FR_OVERFLOW_NEG` if adding two same-sign values would flip the sign. |
+| `s32 fr_mul(s32 x, s32 y, u16 radix)` | `x`, `y` at `radix` | `x × y` at `radix` | 64-bit product, rounded to nearest. **Wraps** on overflow. Use when you have a formal bound on the product. |
+| `s32 fr_mul_sat(s32 x, s32 y, u16 radix)` | as above | as above | Same rounding; clamps on overflow. Prefer by default. |
+| `s32 fr_add_sat(s32 x, s32 y)` | `x`, `y` at the same radix | saturated sum | No radix argument: addition does not depend on it. |
+| `s32 fr_sub_sat(s32 x, s32 y)` | as above | saturated difference | |
+| `s32 fr_neg_sat(s32 x)` | any `s32` | `−x` | `fr_neg_sat(INT32_MIN)` is `INT32_MAX` (plain `-x` is undefined there). |
+| `s32 fr_abs_sat(s32 x)` | any `s32` | `\|x\|` | `fr_abs_sat(INT32_MIN)` is `INT32_MAX`. `FR_ABS` is a macro and undefined for `INT32_MIN`. |
+| `s32 fr_div_sat(s32 x, s32 y, u16 y_radix)` | `x` at any radix; `y` at `y_radix` | `x / y` at `x`'s radix | Rounds to nearest, like `FR_DIV`, and saturates. `y == 0` returns `FR_OVERFLOW_POS` or `FR_OVERFLOW_NEG` by the sign of `x`; `0 / 0` returns 0. |
+| `s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)` | `x` at `in_radix` | `x` at `out_radix` | See [Changing radix](#changing-radix). |
+
+**Migrating from 2.0.x.** The radix-16 helpers were removed in 2.1.0:
+
+| 2.0.x | 2.1.0 |
+| --- | --- |
+| `FR_FixMuls(x, y)` | `fr_mul(x, y, 16)`, or the radix your data actually uses |
+| `FR_FixMulSat(x, y)` | `fr_mul_sat(x, y, 16)`, or the radix your data actually uses |
+| `FR_FixAddSat(x, y)` | `fr_add_sat(x, y)` |
+
+At radix 16 the results are the same, except an exact negative tie
+(product bits below the radix equal to exactly one half) now rounds
+away from zero, one LSB lower than 2.0.x.
+
+**Example:**
+
+```c
+s32 a = I2FR(100, 12);              /* 100.0 at radix 12 */
+s32 b = I2FR(37, 12);               /*  37.0 at radix 12 */
+s32 c = fr_mul_sat(a, b, 12);       /* 3700.0 at radix 12 */
+s32 d = fr_div_sat(c, b, 12);       /*  100.0 at radix 12 */
+s32 e = fr_rescale_sat(c, 12, 20);  /* FR_OVERFLOW_POS: 3700 does not fit at radix 20 */
+```
 
 ## Shift-only scaling macros
 
@@ -449,9 +477,9 @@ take plain integer degrees -- the trailing *I* denotes
 | `FR_TanI` | `s32 FR_TanI(s32 deg)` | Function. Returns at radix 16; any `s32`. Same pole handling as `fr_tan_deg`. |
 
 **Legacy aliases.** The uppercase `FR_Sin`, `FR_Cos`, and
-`FR_Tan` macros still work -- they map directly to
-`fr_sin_deg`, `fr_cos_deg`, and `fr_tan_deg` respectively.
-New code should use the `fr_` names.
+`FR_Tan` macros still work and are kept for compatibility -- they
+map directly to `fr_sin_deg`, `fr_cos_deg`, and `fr_tan_deg`
+respectively. They are legacy: new code should use the `fr_` names.
 
 ## Inverse trigonometry
 
@@ -466,8 +494,13 @@ from the input.
 | --- | --- | --- |
 | `FR_atan` | `s32 FR_atan(s32 input, u16 radix, u16 out_radix)` | [−π/2, +π/2] radians at `out_radix`. `input` interpreted at `radix`. |
 | `FR_atan2` | `s32 FR_atan2(s32 y, s32 x, u16 out_radix)` | Full-circle [−π, +π] radians at `out_radix`. |
-| `FR_asin` | `s32 FR_asin(s32 input, u16 radix, u16 out_radix)` | [−π/2, +π/2] radians at `out_radix`. Returns `FR_DOMAIN_ERROR` for |input| > 1. |
-| `FR_acos` | `s32 FR_acos(s32 input, u16 radix, u16 out_radix)` | [0, +π] radians at `out_radix`. Same domain check as `FR_asin`. |
+| `FR_asin` | `s32 FR_asin(s32 input, u16 radix, u16 out_radix)` | [−π/2, +π/2] radians at `out_radix`. An input outside [−1, 1] is clamped, so an input of 2.0 returns π/2. |
+| `FR_acos` | `s32 FR_acos(s32 input, u16 radix, u16 out_radix)` | [0, +π] radians at `out_radix`. Clamps like `FR_asin`. |
+
+All four work at every input and output radix 0..31 (since 2.1.0;
+2.0.x overflowed at output radix 30–31). A result that does not fit
+at `out_radix`, such as π at radix 30, saturates to
+`FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG`. A radix above 31 returns 0.
 
 To convert the radian result to degrees, use `FR_RAD2DEG`:
 `s32 deg = FR_RAD2DEG(FR_atan2(y, x, 16));`
@@ -495,8 +528,8 @@ returning.
 | Function | Inputs | Output | Domain / precision |
 | --- | --- | --- | --- |
 | `FR_log2` | `s32 input` at radix `in_r`<br>`u16 in_r` — input radix<br>`u16 out_r` — output radix | `s32` at radix `out_r`. Worst-case error ≤ 4 LSB at Q16.16. | Domain: `input > 0`. Returns `FR_LOG2MIN` (−32767.0 at radix 16) for `input ≤ 0`. |
-| `FR_ln` | Same shape as `FR_log2`. | `s32` at radix `out_r`. Natural log. | Same domain; returns `FR_LOG2MIN` for `input ≤ 0`. Internally computed as `FR_log2(x) × ln(2)`. |
-| `FR_log10` | Same shape as `FR_log2`. | `s32` at radix `out_r`. Common log. | Same domain; returns `FR_LOG2MIN` for `input ≤ 0`. Internally computed as `FR_log2(x) / log2(10)`. |
+| `FR_ln` | Same shape as `FR_log2`. | `s32` at radix `out_r`. Natural log. | Same domain; returns `FR_LOG2MIN` for `input ≤ 0`. Internally computed as log2(x) × ln(2). |
+| `FR_log10` | Same shape as `FR_log2`. | `s32` at radix `out_r`. Common log. | Same domain; returns `FR_LOG2MIN` for `input ≤ 0`. Internally computed as log2(x) / log2(10). |
 
 **Worked example.** You have an audio-meter input
 at radix 16, and you want the level in "deci-bels-ish"
@@ -526,11 +559,12 @@ are available for targets where 32×32→64 multiply is expensive.
 | Symbol | Kind | Inputs | Output | Notes |
 | --- | --- | --- | --- | --- |
 | `FR_pow2` | Function | `s32 input` at `radix` (exponent)<br>`u16 radix` | `s32` at the **same radix**. | Any `s32` input. The result saturates to `FR_OVERFLOW_POS` when it does not fit in `s32` (from 2<sup>15</sup> at radix 16, 2<sup>31</sup> at radix 0) and underflows to 0. Negative inputs are floored toward −∞ before splitting into integer + fractional parts. Uses a 65-entry lookup table (260 bytes) with linear interpolation. |
-| `FR_EXP` | Macro | Same as `FR_pow2`. | `s32` at `radix`. | `FR_pow2` of `input × log2(e)`, the product formed with a radix-28 constant (~9 digits) like `FR_MULK28`, kept in the `s32` range so very large inputs give `FR_OVERFLOW_POS` / 0 instead of wrapping. The exponent is rounded at the input radix, so accuracy follows the radix: ≈ 0.003% at radix 16, ≈ 2% at radix 4. |
+| `FR_EXP` | Macro | Same as `FR_pow2`. | `s32` at `radix`. | `fr_pow2_mulk28(input, FR_kLOG2E_28, radix)`: `FR_pow2` of `input × log2(e)`, the product formed with a radix-28 constant (~9 digits) and kept in 64 bits, so very large inputs give `FR_OVERFLOW_POS` / 0 instead of wrapping. ≈ 0.003% at radix 16; at low radix the error is set by the output LSB (2.0.x rounded the exponent at the input radix: e<sup>13</sup> at radix 1 gave 2<sup>19</sup>). |
 | `FR_POW10` | Macro | Same as `FR_pow2`. | `s32` at `radix`. | `FR_pow2` of `input × log2(10)`, as `FR_EXP`. Saturates to `FR_OVERFLOW_POS` when 10<sup>x</sup> does not fit (x ≥ 4.52 at radix 16, x ≥ 9.33 at radix 0). |
 | `FR_EXP_FAST` | Macro | Same as `FR_pow2`. | `s32` at `radix`. | Shift-only variant: `FR_pow2(FR_SLOG2E(input), radix)`, with the same range handling as `FR_EXP`. No multiply instruction. Lower accuracy (~5–10 LSB at Q16.16). |
 | `FR_POW10_FAST` | Macro | Same as `FR_pow2`. | `s32` at `radix`. | Shift-only variant: `FR_pow2(FR_SLOG2_10(input), radix)`, with the same range handling as `FR_POW10`. No multiply instruction. |
-| `FR_MULK28` | Macro | `s32 x`, radix-28 constant `k` | `s32` at the same radix as `x`. | Multiplies a fixed-point value by a radix-28 constant using a 64-bit intermediate. Rounds to nearest. Used internally by `FR_EXP`, `FR_POW10`, `FR_ln`, `FR_log10`. |
+| `fr_pow2_mulk28` | Function | `s32 x` at `radix`, radix-28 constant `k`, `u16 radix` | `s32` at `radix`. | 2<sup>x·k</sup> with the exponent `x·k` kept in 64 bits. The function behind `FR_EXP` and `FR_POW10`; use it for other bases, e.g. `k = log2(b)` at radix 28. New in 2.1.0. |
+| `FR_MULK28` | Macro | `s32 x`, radix-28 constant `k` | `s32` at the same radix as `x`. | Multiplies a fixed-point value by a radix-28 constant using a 64-bit intermediate. Rounds to nearest. |
 
 **Worked example.** Compute `e^1.5`
 at radix 16:
@@ -702,9 +736,9 @@ struct FR_Matrix2D_CPT {
 
 | Method | Effect |
 | --- | --- |
-| `FR_Matrix2D_CPT(u16 radix = FR_MAT_DEFPREC)` | Constructor. `FR_MAT_DEFPREC = 8`, so the default is a radix-8 matrix. Calls `ID()` to load the identity. |
+| `FR_Matrix2D_CPT(u16 radix = FR_MAT_DEFPREC)` | Constructor. `FR_MAT_DEFPREC = 8`, so the default is a radix-8 matrix. The radix is 0..30 (`FR_MAT_MAXRADIX`), so the identity's 1.0 fits; a larger radix is replaced by `FR_MAT_DEFPREC`. Calls `ID()` to load the identity. |
 | `void ID()` | Load the identity matrix. |
-| `void set(s32 a00, s32 a01, s32 a02, s32 a10, s32 a11, s32 a12, u16 nRadix = FR_MAT_DEFPREC)` | Set all six elements and the radix in one call. |
+| `void set(s32 a00, s32 a01, s32 a02, s32 a10, s32 a11, s32 a12, u16 nRadix = FR_MAT_DEFPREC)` | Set all six elements and the radix in one call. Same radix rule as the constructor. |
 | `bool checkfast()` | Recompute the `fast` flag after manual edits to `m01` / `m10`. The transform methods check this flag — if you bypass the setters, call this. |
 
 ### Composition
@@ -717,17 +751,21 @@ struct FR_Matrix2D_CPT {
 | `void XlateI(s32 x, s32 y, u16 nRadix)` | Integer offsets at an explicit radix. | As above but with a caller-supplied radix. |
 | `void XlateRelativeI(s32 x, s32 y)` | Integer deltas. | *Add* to the current translation rather than overwriting it. |
 | `void XlateRelativeI(s32 x, s32 y, u16 nRadix)` | Integer deltas at an explicit radix. | As above with caller-supplied radix. |
-| `void add(const FR_Matrix2D_CPT *pAdd)` | Pointer to source matrix (same radix). | Element-wise `this += *pAdd`. |
-| `void sub(const FR_Matrix2D_CPT *pSub)` | Pointer to source matrix (same radix). | Element-wise `this −= *pSub`. |
-| `operator=`, `operator+=`, `operator−=`, `operator*=` | Reference to another matrix (or `s32` scalar for `*=`). | Idiomatic C++ convenience wrappers around the above. |
+| `void add(const FR_Matrix2D_CPT *pAdd)` | Pointer to source matrix (any radix). | Element-wise `this += *pAdd`. `pAdd` is first aligned to this matrix's radix; each sum saturates. |
+| `void sub(const FR_Matrix2D_CPT *pSub)` | Pointer to source matrix (any radix). | Element-wise `this −= *pSub`, aligned and saturated the same way. |
+| `operator=`, `operator+=`, `operator−=`, `operator*=` | Reference to another matrix (or `s32` scalar for `*=`). | Idiomatic C++ convenience wrappers around the above. The `*=` scalar is read at the matrix radix: `m *= I2FR(2, m.radix)` doubles every element, with `fr_mul_sat`. |
 
 ### Determinant and inverse
 
 | Method | Inputs | Output | Notes |
 | --- | --- | --- | --- |
-| `s32 det()` | None | `s32` at the matrix radix | Computes the determinant of the upper-left 2×2 block (the affine translation does not contribute). Worth checking for zero before calling `inv()`. |
-| `bool inv(FR_Matrix2D_CPT *nInv)` | Pointer to a *different* destination matrix | `true` on success, `false` on singular or aliased (`nInv == this`) | Out-of-place inverse; the source is preserved. |
-| `bool inv()` | None | `true` on success, `false` on singular | In-place inverse. Cheaper than the out-of-place form if you don't need the original. |
+| `s32 det()` | None | `s32` at the matrix radix | Determinant of the upper-left 2×2 block (the affine translation does not contribute). The two products and their difference are formed in 64 bits, then rounded once and saturated, so `[[200, 199], [200, 200]]` at radix 16 gives exactly 200. |
+| `bool inv(FR_Matrix2D_CPT *nInv)` | Pointer to a *different* destination matrix | `true` on success; `false` if singular, aliased (`nInv == this`), or if an element of the inverse does not fit at the matrix radix | Out-of-place inverse; the source is preserved. It divides by the exact 64-bit determinant, so a matrix whose `det()` rounds to 0 can still invert. On `false`, `*nInv` is unchanged. |
+| `bool inv()` | None | `true` on success, `false` as above | In-place inverse. On `false` the matrix is unchanged. |
+
+Since 2.1.0 every method honors the matrix radix. In 2.0.x `det()`,
+`inv()` and `operator*=` assumed radix 16, `add` / `sub` ignored a
+different radix, and `setrotate` misbehaved above radix 16.
 
 ### Point transforms
 
@@ -749,6 +787,10 @@ The `fast` flag on the matrix causes all of these
 methods to skip the cross-term multiply-adds when `m01`
 and `m10` are both zero (pure scale / translate), saving
 two multiplies per point.
+
+**Range.** The point transforms and `XlateI` compute in `s32` with no
+saturation. Keep `|x × m|` plus the translation within `s32`: for a
+unit-scale matrix, `|x| < 2^(31 − radix)`.
 
 ## Formatted output
 
