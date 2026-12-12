@@ -35,7 +35,7 @@ Common radix choices:
 ## Source files
 
 - `src/FR_math.h`   — all public declarations, macros, constants
-- `src/FR_math.c`   — all function implementations (trig tables inlined, ~45KB)
+- `src/FR_math.c`   — all function implementations (trig tables inlined, ~84KB)
 - `src/FR_defs.h`   — type aliases: s8, s16, s32, u8, u16, u32
 - `src/FR_math_2D.h` / `src/FR_math_2D.cpp` — optional 2D transform class (C++)
 
@@ -217,12 +217,20 @@ make clean         # remove build artifacts
 
 Define before including FR_math.h to exclude optional subsystems:
 
-- `FR_CORE_ONLY` — shorthand for FR_NO_PRINT + FR_NO_WAVES (~2.5 KB saved)
-- `FR_NO_PRINT` — removes FR_printNumF/D/H, their _ctx forms and FR_numstr (~1.8 KB saved)
-- `FR_NO_WAVES` — removes fr_wave_*, fr_adsr_*, FR_HZ2BAM_INC (~0.6 KB saved)
+Savings are for the compiled object (Cortex-M4 / ATmega328P, gcc -Os):
+
+- `FR_LEAN` — removes degree trig, BAM tan, angle converters, FR_log10, FR_hypot and waves (1.7 / 5.8 KB saved)
+- `FR_CORE_ONLY` — shorthand for FR_NO_PRINT + FR_NO_WAVES (1.4 / 3.3 KB saved)
+- `FR_NO_PRINT` — removes FR_printNumF/D/H, their _ctx forms and FR_numstr (1.0 / 2.2 KB saved)
+- `FR_NO_WAVES` — removes fr_wave_*, fr_adsr_*, FR_HZ2BAM_INC (0.4 / 1.1 KB saved)
+- `FR_NO_SAT` — removes fr_add_sat, fr_sub_sat, fr_neg_sat, fr_abs_sat, fr_div_sat, fr_rescale_sat; keeps fr_mul and fr_mul_sat (0.3 / 0.9 KB saved)
+
+With -ffunction-sections and --gc-sections (the Arduino, PlatformIO and
+ESP-IDF default) the linker drops uncalled functions anyway.
 
 ## Platform support
 
 Tested on: AVR (Arduino), ARM Cortex-M0/M4, ESP32 (Xtensa), RISC-V,
 x86/x64, MSP430, m68k, PowerPC, MIPS32, 68HC11.
-Code size is about 3.4-10 KB at -Os on 32-bit targets (Lean to Full).
+Compiled FR_math.c is about 4.6 KB (Lean) to 7.6 KB (Full) at -Os on Cortex-M,
+and 20.4 KB (Full) on ATmega328P; a program links only the functions it calls.

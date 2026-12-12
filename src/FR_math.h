@@ -152,16 +152,20 @@ static inline s32 FR_div_rnd(s64 num, s32 den) {
     else                                     /* negative quotient */
         return (s32)((num - den / 2) / den);
 }
-#define FR_DIV(x, xr, y, yr) FR_div_rnd((s64)(x) << (yr), (s32)(y))
+/* x * 2^yr is formed by a multiply, not a shift: shifting a negative
+ * value left is undefined in C. Same value, and the same code when yr is
+ * a constant. */
+#define FR_DIV(x, xr, y, yr) FR_div_rnd((s64)(x) * ((s64)1 << (yr)), (s32)(y))
 
 /* FR_DIV_TRUNC: truncating division (old FR_DIV behavior). Useful when the
  * caller knows the quotient is exact or truncation is acceptable. */
-#define FR_DIV_TRUNC(x, xr, y, yr) ((s32)(((s64)(x) << (yr)) / (s32)(y)))
+#define FR_DIV_TRUNC(x, xr, y, yr) ((s32)(((s64)(x) * ((s64)1 << (yr))) / (s32)(y)))
 
 /* FR_DIV32: 32-bit-only division. Requires |x| < 2^(31-yr) to avoid
- * overflow in the intermediate (x << yr). Use FR_DIV for full-range
- * division with 64-bit intermediate. */
-#define FR_DIV32(x, xr, y, yr) (((s32)(x) << (yr)) / (s32)(y))
+ * overflow in the intermediate x * 2^yr. Use FR_DIV for full-range
+ * division with 64-bit intermediate. 2^yr is formed unsigned so that
+ * yr = 31 (only x = 0 is in range) does not overflow. */
+#define FR_DIV32(x, xr, y, yr) (((s32)(x) * (s32)((u32)1 << (yr))) / (s32)(y))
 
 /* Remainder: both operands should be at the same radix. */
 #define FR_MOD(x, y) ((x) % (y))
@@ -277,18 +281,26 @@ static inline s32 FR_div_rnd(s64 num, s32 den) {
    *                          sign of x, and 0 for 0/0
    *   fr_rescale_sat(x, from, to)  change radix, rounded and saturated
    *
+   * Define FR_NO_SAT to leave out fr_add_sat, fr_sub_sat, fr_neg_sat,
+   * fr_abs_sat, fr_div_sat and fr_rescale_sat (about 0.9 KB on AVR,
+   * 0.3 KB on Cortex-M4). fr_mul and fr_mul_sat stay: they share their
+   * helpers with the rest of the library and the 2D class uses
+   * fr_mul_sat.
+   *
    * 2.0.x FR_FixMuls(x, y)   -> fr_mul(x, y, 16)
    *       FR_FixMulSat(x, y) -> fr_mul_sat(x, y, 16)
    *       FR_FixAddSat(x, y) -> fr_add_sat(x, y)
    */
   s32 fr_mul(s32 x, s32 y, u16 radix);
   s32 fr_mul_sat(s32 x, s32 y, u16 radix);
+#ifndef FR_NO_SAT
   s32 fr_add_sat(s32 x, s32 y);
   s32 fr_sub_sat(s32 x, s32 y);
   s32 fr_neg_sat(s32 x);
   s32 fr_abs_sat(s32 x);
   s32 fr_div_sat(s32 x, s32 y, u16 y_radix);
   s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix);
+#endif /* FR_NO_SAT */
 
 /*================================================
  * Constants used in Trig tables, definitions
@@ -594,9 +606,9 @@ static inline s32 fr_pow2_arg_slog2_10(s32 x) {
  * Formatted output and string parsing
  *
  * Define FR_NO_PRINT before including this header to exclude all
- * print/format functions from compilation. This saves ~1.8 KB of ROM
- * on targets that don't need human-readable output (e.g. headless
- * sensor nodes, DSP-only firmware).
+ * print/format functions from compilation. This saves about 1.0 KB of
+ * ROM on Cortex-M4 and 2.2 KB on AVR, on targets that don't need
+ * human-readable output (e.g. headless sensor nodes, DSP-only firmware).
  *
  *   #define FR_NO_PRINT
  *   #include "FR_math.h"

@@ -544,13 +544,13 @@ Three things to watch for:
   `−b / 2` (for a negative numerator) to the pre-scaled numerator
   before the divide.
 
-FR_Math provides `FR_DIV(x, xr, y, yr)` which expands to
-`((s64)(x) << (yr)) / (s32)(y)`. The numerator is promoted to
-a 64-bit intermediate before the shift, so the full Q16.16 range
-works correctly without overflow. For tiny targets where 64-bit
+FR_Math provides `FR_DIV(x, xr, y, yr)`, which divides
+`(s64)(x) * 2^yr` by `y` and rounds to nearest. The numerator is
+promoted to a 64-bit intermediate before it is scaled, so the full
+Q16.16 range works correctly without overflow. For tiny targets where 64-bit
 ops are too expensive (PIC, AVR, 8051), `FR_DIV32(x, xr, y, yr)`
 is the 32-bit-only path — it requires `|x| < 2^(31 − yr)` to
-avoid overflow in the intermediate shift. For the complementary
+avoid overflow in the intermediate product. For the complementary
 remainder, `FR_MOD(x, y)` expands to `(x) % (y)` with standard
 C truncation-toward-zero semantics.
 

@@ -160,8 +160,8 @@ so call sites read as intent:
 | `FR_MAX(a, b)` | Two values of the same type | The larger of the two | Evaluates each argument once. |
 | `FR_CLAMP(x, lo, hi)` | `x`: value; `lo`, `hi`: bounds | `x` clamped to `[lo, hi]` | Equivalent to `FR_MIN(FR_MAX(x, lo), hi)`. |
 | `FR_DIV(x, xr, y, yr)` | `x`: numerator at radix `xr`; `y`: denominator at radix `yr` | `s32` at radix `xr` | Pre-scales the numerator in a 64-bit intermediate and **rounds to nearest** (adds half the divisor before truncating, with correct sign handling). Worst-case error ≤ 0.5 LSB. Works correctly across the full Q16.16 range. A zero divisor is undefined behavior and the quotient is not clamped; use `fr_div_sat` when either can happen. |
-| `FR_DIV_TRUNC(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s64)(x) << (yr)) / (s32)(y)`. Truncating division (rounds toward zero). This was the behavior of `FR_DIV` in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable. Same zero-divisor and overflow limits as `FR_DIV`. |
-| `FR_DIV32(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s32)(x) << (yr)) / (s32)(y)`. 32-bit-only truncating path — requires `|x| < 2^(31 − yr)` to avoid overflow in the intermediate shift. Use on tiny targets (PIC, AVR, 8051) where 64-bit ops pull in unwanted compiler runtime code. |
+| `FR_DIV_TRUNC(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s64)(x) * 2^yr) / (s32)(y)`. Truncating division (rounds toward zero). This was the behavior of `FR_DIV` in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable. Same zero-divisor and overflow limits as `FR_DIV`. |
+| `FR_DIV32(x, xr, y, yr)` | same as `FR_DIV` | `s32` at radix `xr` | `((s32)(x) * 2^yr) / (s32)(y)`. 32-bit-only truncating path — requires `|x| < 2^(31 − yr)` to avoid overflow in the intermediate product. Use on tiny targets (PIC, AVR, 8051) where 64-bit ops pull in unwanted compiler runtime code. |
 | `FR_MOD(x, y)` | `x`, `y`: same radix | remainder at the same radix | `(x) % (y)`. Standard C remainder semantics. |
 
 ## Arithmetic
@@ -224,6 +224,11 @@ nearest with ties away from zero, and the `_sat` forms clamp to
 | `s32 fr_abs_sat(s32 x)` | any `s32` | `\|x\|` | `fr_abs_sat(INT32_MIN)` is `INT32_MAX`. `FR_ABS` is a macro and undefined for `INT32_MIN`. |
 | `s32 fr_div_sat(s32 x, s32 y, u16 y_radix)` | `x` at any radix; `y` at `y_radix` | `x / y` at `x`'s radix | Rounds to nearest, like `FR_DIV`, and saturates. `y == 0` returns `FR_OVERFLOW_POS` or `FR_OVERFLOW_NEG` by the sign of `x`; `0 / 0` returns 0. |
 | `s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)` | `x` at `in_radix` | `x` at `out_radix` | See [Changing radix](#changing-radix). |
+
+Building with `FR_NO_SAT` leaves out `fr_add_sat`, `fr_sub_sat`,
+`fr_neg_sat`, `fr_abs_sat`, `fr_div_sat` and `fr_rescale_sat` (see
+[lean build options](building.md#lean-build-options)). `fr_mul` and
+`fr_mul_sat` are always built.
 
 **Migrating from 2.0.x.** The radix-16 helpers were removed in 2.1.0:
 

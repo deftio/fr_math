@@ -117,11 +117,17 @@ Versioned files (all synced automatically):
 
 Define before including `FR_math.h` to exclude optional subsystems:
 
-| Define | Removes | Savings |
+| Define | Removes | Saves (Cortex-M4 / ATmega328P) |
 |---|---|---|
-| `FR_CORE_ONLY` | Print + waves (shorthand for both below) | ~2.5 KB |
-| `FR_NO_PRINT` | `FR_printNumF/D/H` (and their `_ctx` forms), `FR_numstr` | ~1.8 KB |
-| `FR_NO_WAVES` | `fr_wave_*`, `fr_adsr_*`, `FR_HZ2BAM_INC` | ~0.6 KB |
+| `FR_LEAN` | Degree trig, BAM tan, angle converters, `FR_log10`, `FR_hypot`, waves | 1.7 KB / 5.8 KB |
+| `FR_CORE_ONLY` | Print + waves (`FR_NO_PRINT` + `FR_NO_WAVES`) | 1.4 KB / 3.3 KB |
+| `FR_NO_PRINT` | `FR_printNumF/D/H` (and their `_ctx` forms), `FR_numstr` | 1.0 KB / 2.2 KB |
+| `FR_NO_WAVES` | `fr_wave_*`, `fr_adsr_*`, `FR_HZ2BAM_INC` | 0.4 KB / 1.1 KB |
+| `FR_NO_SAT` | `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat`, `fr_rescale_sat` (keeps `fr_mul`, `fr_mul_sat`) | 0.3 KB / 0.9 KB |
+
+These are compiled-object savings; with `-ffunction-sections` and
+`--gc-sections` the linker drops uncalled functions anyway.
+`test-no-sat` (part of `make test`) checks the `FR_NO_SAT` build.
 
 `FR_TRIG_S16_SAFE` (default off, define when compiling `FR_math.c`): s16-safe
 sin/cos crest (65534) so `(s16)(x >> 1)` does not wrap. Still returns s15.16;
@@ -130,8 +136,9 @@ leave off for exact ±1.0. See `examples/trig-crest/`.
 ## Platform targets
 
 The library compiles on: AVR (Arduino), ARM Cortex-M0/M4, ESP32,
-RISC-V, x86/x64, MSP430, m68k, PowerPC, MIPS32, 68HC11. Code is about 3.4–10 KB at `-Os` on
-32-bit targets.
+RISC-V, x86/x64, MSP430, m68k, PowerPC, MIPS32, 68HC11. Compiled `FR_math.c` is about
+4.6 KB (Lean) to 7.6 KB (Full) at `-Os` on Cortex-M, 20.4 KB (Full) on ATmega328P; a
+program links only the functions it calls.
 
 ## Library publishing
 

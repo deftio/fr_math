@@ -43,6 +43,12 @@ formulas at every radix 0..31.
   arguments.
 - A radix above 31 returns 0 from every new function that takes a radix,
   before any shift.
+- **`FR_NO_SAT`** build option: leaves out `fr_add_sat`, `fr_sub_sat`,
+  `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat` and `fr_rescale_sat` (0.3 KB on
+  Cortex-M4, 0.9 KB on ATmega328P). `fr_mul` and `fr_mul_sat` stay, since
+  they share their helpers with the rest of the library and the 2D class
+  uses `fr_mul_sat`. Works on its own or with `FR_LEAN` and the other
+  options.
 
 ### Fixed: shared macros (same names and arguments)
 
@@ -60,6 +66,11 @@ formulas at every radix 0..31.
   are now built from integer constants, round to nearest, and saturate
   where the value does not fit (π above radix 29). `make test-saturation`
   checks that a runtime radix compiles to integer-only code.
+- **`FR_DIV`, `FR_DIV_TRUNC`, `FR_DIV32`** formed `x * 2^yr` by shifting
+  `x` left, which is undefined in C for a negative `x`. They now multiply
+  by `2^yr`: the same results (checked on 270 million inputs at every `yr`),
+  and the same code when `yr` is a constant. A zero divisor is still the
+  caller's to avoid, as with C's `/`; `fr_div_sat` defines it.
 
 ### Fixed: transcendental functions (signatures unchanged)
 
@@ -107,6 +118,12 @@ none showed up there.
   builds and runs every sketch on the host.
 - **Getting started**: the first example printed π as `3.010514`; the
   fraction digits overflowed `s32`.
+- **Size tables**: the lean-option savings in README, docs, pages,
+  `llms.txt` and `agents.md` were out of date (`FR_NO_PRINT` was listed as
+  1.8 KB, `FR_LEAN` as 3.7 KB with no target named). They are now measured
+  per target (Cortex-M4 / ATmega328P). `scripts/crossbuild_sizes.sh` now
+  rounds to the nearest 0.1 KB instead of truncating, and keeps CRLF line
+  endings when it patches the doc tables.
 - **Docs**: `FR_asin` / `FR_acos` were documented as returning
   `FR_DOMAIN_ERROR` for |x| > 1, but they clamp the input (unchanged), and
   `FR_log2(0)` returns `FR_LOG2MIN`, not `FR_DOMAIN_ERROR`. The primer
@@ -131,27 +148,71 @@ none showed up there.
   references. `make fuzz` runs it after the print fuzzer; CI runs both.
 - **Arduino sketches** (`make test-sketches`): built and run on the host
   through a small shim (`tests/arduino_host.h`).
+- **`tests/test_exhaustive.c`**: the `FR_EXP` / `FR_POW10` error budgets
+  at radix 0..15 are tightened to the 2.1.0 results (radix 0 went from 43%
+  to 0.0015%), so a return of the 2.0.x low-radix error fails the build.
+  2.0.13 fails exactly those rows.
+- **`make test-no-sat`** (part of `make test`): builds the library with
+  `FR_NO_SAT` at strict warnings, checks with `nm` that the six functions
+  are gone, and runs `fr_mul`, `fr_mul_sat` and the 2D class against it.
+  CI also compiles the `FR_LEAN` + `FR_NO_SAT` build with avr-gcc.
 - **`make check-docs`**: checks every documented signature and call in
   the docs against the headers (`scripts/check_doc_signatures.py`), so
   the kind of drift in #23 fails CI.
 
+### Speed
+
+The 64-bit work that the high-radix fixes need is skipped when the
+result is known to fit in 32 bits: `FR_atan` / `FR_atan2` and `FR_asin`
+/ `FR_acos` up to output radix 29, `FR_log2` / `FR_ln` / `FR_log10` up to
+output radix 16, and `fr_mul` / `fr_mul_sat` when both operands are
+within ±2^15. These paths give the same result bit for bit (checked
+against the 64-bit path on about a billion inputs across every radix
+pair). Host timings at Q16.16 (`compare_lfm`), fastest of six runs,
+2.0.13 → 2.1.0:
+
+| Function | 2.0.13 | 2.1.0 |
+| --- | --- | --- |
+| atan / atan2 | 4.90 / 5.75 ns | 5.63 / 6.07 ns |
+| asin / acos | 8.01 / 7.93 ns | 10.13 / 9.76 ns |
+| ln / log2 | 13.22 / 12.84 ns | 12.33 / 11.88 ns |
+| exp | 3.52 ns | 3.73 ns |
+| `fr_mul` (was `FR_FixMuls`) | 2.31 ns | 3.19 ns |
+
+asin and acos keep one extra call, through the shared 64-bit body that
+serves output radix 30 and 31. `fr_mul` at Q16.16 operands needs the
+64-bit product and the rounding helper. Sin, cos, tan, sqrt, div and
+hypot run unchanged code.
+
 ### Code size
 
-New functions are linked only when called, and the trig, BAM, waveform
-and print code is unchanged. Object sizes of `FR_math.c` with every
-function included (clang -Os, 2.0.13 → 2.1.0):
+Compiled object sizes in bytes, gcc `-Os` (the Docker cross-build,
+`make size-report`), 2.0.13 → 2.1.0. Lean is `FR_LEAN` + `FR_NO_PRINT`.
 
-| Target | `FR_math.c` | `FR_math_2D.cpp` |
-| --- | --- | --- |
-| Cortex-M4 | 8,036 → 9,144 bytes | 1,044 → 2,164 bytes |
-| Cortex-M0+ | 7,792 → 8,684 bytes | 972 → 1,978 bytes |
-| AVR (LLVM) | 22,498 → 25,802 bytes | - |
+| Target | Full | Lean | Lean + `FR_NO_SAT` | `FR_math_2D.cpp` |
+| --- | --- | --- | --- | --- |
+| ATmega328P | 17,640 → 20,846 | 9,548 → 12,648 | 11,726 | 2,544 → 5,194 |
+| MSP430 | 14,794 → 17,582 | 8,342 → 11,170 | 10,454 | 2,156 → 4,336 |
+| Cortex-M0 | 6,754 → 7,750 | 3,694 → 4,686 | 4,422 | 908 → 1,842 |
+| Cortex-M4 | 6,396 → 7,668 | 3,552 → 4,830 | 4,526 | 914 → 1,734 |
+| ESP32-S3 | 7,444 → 8,432 | 4,126 → 5,106 | 4,818 | 1,146 → 1,890 |
+| RISC-V rv32 | 7,896 → 9,336 | 4,400 → 5,846 | 5,516 | 1,748 → 2,954 |
 
-Most of the growth is the 64-bit intermediates in the inverse trig, log
-and power functions, and the new arithmetic functions (16 to 200 bytes
-each on Cortex-M4). The shared 64-bit helpers are kept out of line,
-which saved 2.4 KB on AVR at a cost of about 0.5 ns per `fr_mul` call on
-the host.
+The growth is the same in every build variant: it is the new arithmetic
+functions, their shared 64-bit helpers, 64-bit intermediates in the
+inverse trig, log and power functions, and the 32-bit fast paths above
+(about 0.8 KB on AVR and MSP430, 0.2 KB on Cortex-M). Trig, BAM, waveform and print
+code is unchanged. The 2D class roughly doubled, from the 64-bit
+`add` / `sub` / `det` / `inv` paths and the saturating `*=`.
+
+These are compiled library sizes. With `-ffunction-sections` and
+`--gc-sections` (the Arduino, PlatformIO and ESP-IDF default) a program
+links only what it calls: a Cortex-M4 program calling `fr_sin` and
+`fr_mul_sat` links 998 bytes of FR_Math, against 8,372 bytes for the
+whole library (3,042 against 21,852 bytes on an ATmega328P).
+
+The shared 64-bit helpers are kept out of line, which saves 490 bytes
+on AVR, 676 on MSP430 and 148 on Cortex-M4.
 
 ### Contributors
 

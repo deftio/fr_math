@@ -35,7 +35,9 @@ the three removed <code>FR_Fix*</code> helpers.</p>
 <li><strong>Fixed: high and low radix</strong>: <code>FR_atan</code>, <code>FR_atan2</code>, <code>FR_acos</code>, <code>FR_asin</code>, <code>FR_ln</code>, <code>FR_log10</code>, <code>FR_EXP</code>, <code>FR_POW10</code> and <code>FR_pow2</code> returned wrong values at radix 29-31 or at very low radix (<code>FR_EXP(-1.0, 31)</code> returned 0.5). Signatures are unchanged, and radix-16 results match 2.0.13, so the accuracy table is unchanged.</li>
 <li><strong>Fixed: 2D matrix</strong>: <code>det()</code>, <code>inv()</code> and <code>*=</code> assumed radix 16, <code>add</code> / <code>sub</code> ignored a different radix, and <code>setrotate</code> misbehaved above radix 16. Every method now honors the matrix radix (0..30), and <code>inv()</code> fails cleanly when the inverse does not fit.</li>
 <li><strong>Tests</strong>: about 10.4 billion exact checks in <code>make test-saturation</code>, a second libFuzzer harness for the arithmetic, transcendentals and 2D class, the Arduino sketches built and run on the host, and <code>make check-docs</code> to keep documented signatures in step with the headers.</li>
-<li><strong>Size</strong>: new functions link only when called; the full <code>FR_math.c</code> grows from 8.0 to 9.1 KB on Cortex-M4.</li>
+<li><strong><code>FR_NO_SAT</code> build option</strong>: leaves out the six optional <code>_sat</code> functions (0.3 KB on Cortex-M4, 0.9 KB on ATmega328P); <code>fr_mul</code> and <code>fr_mul_sat</code> stay.</li>
+<li><strong>Speed</strong>: 32-bit fast paths skip the 64-bit work when the result fits, so atan, atan2, ln and log2 run at 2.0.13 speed at common radixes. asin and acos are about 2 ns slower, and <code>fr_mul</code> about 0.9 ns slower at Q16.16 (host timings).</li>
+<li><strong>Size</strong>: the compiled <code>FR_math.c</code> grows from 6.2 to 7.5 KB on Cortex-M4 and from 17.2 to 20.4 KB on ATmega328P. A program links only the functions it calls: one calling <code>fr_sin</code> and <code>fr_mul_sat</code> links 998 bytes of FR_Math on Cortex-M4.</li>
 </ul>
 
 <hr>

@@ -17,7 +17,9 @@ the three removed `FR_Fix*` helpers.
 - **Fixed: high and low radix**: `FR_atan`, `FR_atan2`, `FR_acos`, `FR_asin`, `FR_ln`, `FR_log10`, `FR_EXP`, `FR_POW10` and `FR_pow2` returned wrong values at radix 29-31 or at very low radix (`FR_EXP(-1.0, 31)` returned 0.5). Signatures are unchanged, and radix-16 results match 2.0.13, so the accuracy table is unchanged.
 - **Fixed: 2D matrix**: `det()`, `inv()` and `*=` assumed radix 16, `add` / `sub` ignored a different radix, and `setrotate` misbehaved above radix 16. Every method now honors the matrix radix (0..30), and `inv()` fails cleanly when the inverse does not fit.
 - **Tests**: about 10.4 billion exact checks in `make test-saturation`, a second libFuzzer harness for the arithmetic, transcendentals and 2D class, the Arduino sketches built and run on the host, and `make check-docs` to keep documented signatures in step with the headers.
-- **Size**: new functions link only when called; the full `FR_math.c` grows from 8.0 to 9.1 KB on Cortex-M4.
+- **`FR_NO_SAT` build option**: leaves out the six optional `_sat` functions (0.3 KB on Cortex-M4, 0.9 KB on ATmega328P); `fr_mul` and `fr_mul_sat` stay.
+- **Speed**: 32-bit fast paths skip the 64-bit work when the result fits, so atan, atan2, ln and log2 run at 2.0.13 speed at common radixes. asin and acos are about 2 ns slower, and `fr_mul` about 0.9 ns slower at Q16.16 (host timings).
+- **Size**: the compiled `FR_math.c` grows from 6.2 to 7.5 KB on Cortex-M4 and from 17.2 to 20.4 KB on ATmega328P. A program links only the functions it calls: one calling `fr_sin` and `fr_mul_sat` links 998 bytes of FR_Math on Cortex-M4.
 
 ---
 

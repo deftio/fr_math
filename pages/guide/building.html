@@ -200,61 +200,82 @@ need a floating-point unit, and you do <em>not</em> need
 <p>Sizes are for <code>FR_math.c</code> compiled with <code>-Os</code>.
 Lean = <code>-DFR_LEAN -DFR_NO_PRINT</code> (radian trig, inv trig, log/exp, sqrt).
 Core = <code>-DFR_CORE_ONLY</code> (+ degree trig, BAM tan, log10, hypot).
-Full = all features (+ print, waves, ADSR).
-With <code>-ffunction-sections</code> and linker <code>--gc-sections</code>,
-only the functions your application references are linked, so real flash
-usage will be smaller.</p>
+Full = all features (+ print, waves, ADSR).</p>
+
+<p>These are compiled library sizes: all of <code>FR_math.c</code> in one object
+file. A program usually links much less. When <code>FR_math.c</code> is compiled
+with <code>-ffunction-sections -fdata-sections</code>, each function gets its own
+section, and linking with <code>-Wl,--gc-sections</code> drops every section that
+nothing calls. Arduino, PlatformIO and ESP-IDF builds do this by default.
+For example, a Cortex-M4 program that calls only <code>fr_sin</code> and
+<code>fr_mul_sat</code> links 998 bytes of FR_Math, against 8,372 bytes with the
+whole library linked. On an ATmega328P it is 3,042 against 21,852
+bytes, counting the compiler&rsquo;s 64-bit helpers.</p>
+
+<p>The optional C++ 2D module (<code>FR_math_2D.cpp</code>) is 1.7&nbsp;KB on Cortex-M4
+and 5.1&nbsp;KB on an ATmega328P, before the linker drops unused methods.</p>
 
 <!-- SIZE_TABLE_START -->
 <table>
 <thead><tr><th>Target</th><th>Lean</th><th>Core</th><th>Full</th></tr></thead>
 <tbody>
-<tr><td>AVR ATmega328P</td><td>9.3 KB</td><td>13.8 KB</td><td>17.2 KB</td></tr>
-<tr><td>AVR ATtiny85</td><td>9.6 KB</td><td>14.4 KB</td><td>17.8 KB</td></tr>
-<tr><td>68HC11</td><td>13.6 KB</td><td>19.3 KB</td><td>24.7 KB</td></tr>
-<tr><td>MSP430</td><td>8.1 KB</td><td>11.7 KB</td><td>14.4 KB</td></tr>
-<tr><td>Cortex-M4 (STM32)</td><td>3.4 KB</td><td>4.8 KB</td><td>6.2 KB</td></tr>
-<tr><td>Cortex-M0 (RP2040)</td><td>3.6 KB</td><td>5.0 KB</td><td>6.5 KB</td></tr>
-<tr><td>ARM Thumb</td><td>3.6 KB</td><td>5.1 KB</td><td>6.8 KB</td></tr>
-<tr><td>Xtensa LX7 (ESP32-S3)</td><td>4.0 KB</td><td>5.6 KB</td><td>7.2 KB</td></tr>
-<tr><td>RISC-V rv32</td><td>4.2 KB</td><td>6.0 KB</td><td>7.7 KB</td></tr>
-<tr><td>Xtensa LX106 (ESP8266)</td><td>4.4 KB</td><td>6.3 KB</td><td>8.3 KB</td></tr>
-<tr><td>ARM32</td><td>4.5 KB</td><td>6.3 KB</td><td>8.6 KB</td></tr>
-<tr><td>m68k</td><td>4.4 KB</td><td>6.7 KB</td><td>8.6 KB</td></tr>
-<tr><td>x86-32</td><td>5.5 KB</td><td>7.7 KB</td><td>10.6 KB</td></tr>
-<tr><td>MIPS32</td><td>5.8 KB</td><td>8.2 KB</td><td>11.1 KB</td></tr>
-<tr><td>PowerPC</td><td>6.0 KB</td><td>8.7 KB</td><td>12.1 KB</td></tr>
-<tr><td>TCC x86</td><td>8.1 KB</td><td>11.9 KB</td><td>16.4 KB</td></tr>
-<tr><td>RISC-V rv64</td><td>4.3 KB</td><td>6.0 KB</td><td>7.9 KB</td></tr>
-<tr><td>x86-64 (GCC)</td><td>5.1 KB</td><td>6.9 KB</td><td>9.5 KB</td></tr>
-<tr><td>AArch64 (ARM64)</td><td>5.1 KB</td><td>7.3 KB</td><td>10.2 KB</td></tr>
-<tr><td>x86-64 (Clang)</td><td>4.8 KB</td><td>7.0 KB</td><td>10.2 KB</td></tr>
+<tr><td>AVR ATmega328P</td><td>12.4 KB</td><td>17.0 KB</td><td>20.4 KB</td></tr>
+<tr><td>AVR ATtiny85</td><td>12.6 KB</td><td>17.4 KB</td><td>20.8 KB</td></tr>
+<tr><td>68HC11</td><td>19.2 KB</td><td>24.7 KB</td><td>30.1 KB</td></tr>
+<tr><td>MSP430</td><td>10.9 KB</td><td>14.5 KB</td><td>17.2 KB</td></tr>
+<tr><td>Cortex-M4 (STM32)</td><td>4.7 KB</td><td>6.0 KB</td><td>7.5 KB</td></tr>
+<tr><td>Cortex-M0 (RP2040)</td><td>4.6 KB</td><td>6.0 KB</td><td>7.6 KB</td></tr>
+<tr><td>ARM Thumb</td><td>4.7 KB</td><td>6.2 KB</td><td>7.8 KB</td></tr>
+<tr><td>Xtensa LX7 (ESP32-S3)</td><td>5.0 KB</td><td>6.6 KB</td><td>8.2 KB</td></tr>
+<tr><td>RISC-V rv32</td><td>5.7 KB</td><td>7.4 KB</td><td>9.1 KB</td></tr>
+<tr><td>Xtensa LX106 (ESP8266)</td><td>5.7 KB</td><td>7.6 KB</td><td>9.6 KB</td></tr>
+<tr><td>ARM32</td><td>6.2 KB</td><td>7.9 KB</td><td>10.2 KB</td></tr>
+<tr><td>m68k</td><td>6.4 KB</td><td>8.6 KB</td><td>10.6 KB</td></tr>
+<tr><td>x86-32</td><td>7.8 KB</td><td>10.1 KB</td><td>13.0 KB</td></tr>
+<tr><td>MIPS32</td><td>8.1 KB</td><td>10.5 KB</td><td>13.4 KB</td></tr>
+<tr><td>PowerPC</td><td>8.6 KB</td><td>11.3 KB</td><td>14.7 KB</td></tr>
+<tr><td>TCC x86</td><td>11.1 KB</td><td>14.9 KB</td><td>19.4 KB</td></tr>
+<tr><td>RISC-V rv64</td><td>5.2 KB</td><td>7.0 KB</td><td>8.8 KB</td></tr>
+<tr><td>x86-64 (GCC)</td><td>6.4 KB</td><td>8.3 KB</td><td>10.8 KB</td></tr>
+<tr><td>AArch64 (ARM64)</td><td>6.8 KB</td><td>8.9 KB</td><td>11.8 KB</td></tr>
+<tr><td>x86-64 (Clang)</td><td>6.3 KB</td><td>8.6 KB</td><td>11.8 KB</td></tr>
 </tbody>
 </table>
 <!-- SIZE_TABLE_END -->
 
-<h3>Lean build options</h3>
+<h3 id="lean-build-options">Lean build options</h3>
 
 <p>Compile-time <code>#define</code> guards let you strip optional subsystems
 for ROM-constrained targets. Define them before including
 <code>FR_math.h</code> (or pass <code>-D</code> on the compiler command line):</p>
 
 <table>
-<thead><tr><th>Define</th><th>What it removes</th><th>Typical savings</th></tr></thead>
+<thead><tr><th>Define</th><th>What it removes</th><th>Saves (Cortex-M4 / ATmega328P)</th></tr></thead>
 <tbody>
-<tr><td><code>FR_LEAN</code></td><td>Degree trig, BAM tan, angle converters, <code>FR_log10</code>, <code>FR_hypot</code>, waves + ADSR</td><td>~3.7 KB</td></tr>
-<tr><td><code>FR_CORE_ONLY</code></td><td>Print + waves (shorthand for both below)</td><td>~2.5 KB</td></tr>
-<tr><td><code>FR_NO_PRINT</code></td><td><code>FR_printNumF</code>, <code>FR_printNumD</code>, <code>FR_printNumH</code> (and their <code>_ctx</code> forms), <code>FR_numstr</code></td><td>~1.8 KB</td></tr>
-<tr><td><code>FR_NO_WAVES</code></td><td><code>fr_wave_*</code> (6 shapes), <code>fr_adsr_*</code> (ADSR envelope), <code>FR_HZ2BAM_INC</code></td><td>~0.6 KB</td></tr>
+<tr><td><code>FR_LEAN</code></td><td>Degree trig, BAM tan, angle converters, <code>FR_log10</code>, <code>FR_hypot</code>, waves + ADSR</td><td>1.7 KB / 5.8 KB</td></tr>
+<tr><td><code>FR_CORE_ONLY</code></td><td>Print + waves (shorthand for <code>FR_NO_PRINT</code> + <code>FR_NO_WAVES</code>)</td><td>1.4 KB / 3.3 KB</td></tr>
+<tr><td><code>FR_NO_PRINT</code></td><td><code>FR_printNumF</code>, <code>FR_printNumD</code>, <code>FR_printNumH</code> (and their <code>_ctx</code> forms), <code>FR_numstr</code></td><td>1.0 KB / 2.2 KB</td></tr>
+<tr><td><code>FR_NO_WAVES</code></td><td><code>fr_wave_*</code> (6 shapes), <code>fr_adsr_*</code> (ADSR envelope), <code>FR_HZ2BAM_INC</code></td><td>0.4 KB / 1.1 KB</td></tr>
+<tr><td><code>FR_NO_SAT</code></td><td><code>fr_add_sat</code>, <code>fr_sub_sat</code>, <code>fr_neg_sat</code>, <code>fr_abs_sat</code>, <code>fr_div_sat</code>, <code>fr_rescale_sat</code></td><td>0.3 KB / 0.9 KB</td></tr>
 </tbody>
 </table>
 
-<p><code>FR_LEAN</code> keeps only radian trig (sin, cos, tan), inverse trig, sqrt,
-log2, ln, exp, pow2, and arithmetic &mdash; comparable to libfixmath&rsquo;s API at
-4.8&nbsp;KB text (x86-64, clang -Os). <code>FR_LEAN</code> implies <code>FR_NO_WAVES</code>.</p>
+<p>Savings are measured against the full build of <code>FR_math.c</code> (gcc <code>-Os</code>).</p>
+
+<p><code>FR_LEAN</code> keeps only radian trig (sin, cos, tan), inverse trig,
+sqrt, log2, ln, exp, pow2, and arithmetic, comparable to libfixmath&rsquo;s API.
+With <code>FR_NO_PRINT</code> it compiles to 6.3&nbsp;KB (x86-64, clang -Os), or 5.9&nbsp;KB
+with <code>FR_NO_SAT</code>. All of libfixmath&rsquo;s sources compile to 5.0&nbsp;KB plus
+112&nbsp;KB of BSS. <code>FR_LEAN</code> implies <code>FR_NO_WAVES</code>.</p>
 
 <p><code>FR_CORE_ONLY</code> is a convenience shorthand that defines both
 <code>FR_NO_PRINT</code> and <code>FR_NO_WAVES</code> in one step.</p>
+
+<p><code>FR_NO_SAT</code> works on its own or with any of the others. It keeps
+<code>fr_mul</code> and <code>fr_mul_sat</code>: they share their helpers with the rest of the
+library, and the 2D class uses <code>fr_mul_sat</code>. Set it for the whole build
+(<code>-DFR_NO_SAT</code> or <code>build_flags</code>), since it must be seen when <code>FR_math.c</code>
+is compiled.</p>
 
 <p><code>FR_TRIG_S16_SAFE</code> (default off) removes nothing; it changes the sin/cos
 crest from exact &plusmn;65536 to &plusmn;65534 so a blind <code>(s16)(x &gt;&gt; 1)</code> cast yields

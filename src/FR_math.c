@@ -858,6 +858,32 @@ FR_NOINLINE static s64 fr_chrdx_wide(s64 v, u16 from, u16 to)
 	return v * ((s64)1 << (to - from));
 }
 
+/* 32-bit fast paths. Each gives the same value as the 64-bit helper
+ * above, for inputs where the caller has checked the result fits, so
+ * the common radixes skip the 64-bit work and the out-of-line calls. */
+
+/* fr_chrdx_wide for v >= 0 when the result fits in s32. */
+static s32 fr_chrdx32(s32 v, u16 from, u16 to)
+{
+	if (from >= to)
+		return v >> (from - to);
+	return v << (to - from);
+}
+
+/* fr_round_shift for |v| <= 2^30, r 0..31. */
+static s32 fr_round_shift32(s32 v, u16 r)
+{
+	u32 m;
+	if (r == 0)
+		return v;
+	m = (v < 0) ? 0u - (u32)v : (u32)v;
+	m = (m + ((u32)1 << (r - 1))) >> r;  /* m + half <= 2^31 */
+	return (v < 0) ? -(s32)m : (s32)m;
+}
+
+/* v in [-2^15, 2^15]: a product of two such values fits in s32. */
+#define FR_FITS15(v) ((u32)(v) + 0x8000u <= 0x10000u)
+
 /*=======================================================
  * fr_mul / fr_mul_sat (x*y at a shared radix)
  *
@@ -872,6 +898,8 @@ s32 fr_mul(s32 x, s32 y, u16 radix)
 {
 	if (radix > 31)
 		return 0;
+	if (FR_FITS15(x) && FR_FITS15(y))
+		return fr_round_shift32(x * y, radix);
 	return fr_wrap32(fr_round_shift((s64)x * (s64)y, radix));
 }
 
@@ -879,9 +907,12 @@ s32 fr_mul_sat(s32 x, s32 y, u16 radix)
 {
 	if (radix > 31)
 		return 0;
+	if (FR_FITS15(x) && FR_FITS15(y))
+		return fr_round_shift32(x * y, radix);   /* cannot saturate */
 	return fr_clamp_s64(fr_round_shift((s64)x * (s64)y, radix));
 }
 
+#ifndef FR_NO_SAT
 /*=======================================================
  * fr_add_sat / fr_sub_sat (x+y, x-y at a shared radix, saturated)
  *
@@ -962,6 +993,7 @@ s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)
 		return fr_clamp_s64((s64)x * ((s64)1 << (out_radix - in_radix)));
 	return (s32)fr_round_shift((s64)x, (u16)(in_radix - out_radix));
 }
+#endif /* FR_NO_SAT */
 
 /* Inverse Trig
  * acos with binary search of the BAM-native quadrant table.
@@ -977,6 +1009,16 @@ s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)
  * table to find asin(|input|), then acos = pi/2 - asin (with sign handling
  * for the second quadrant).
  */
+/* An angle v >= 0 at radix `from` moved to out_radix, for fr_acos_wide.
+ * Every angle it produces is in [0, pi], which fits in s32 up to
+ * out_radix 29, so those take the 32-bit path. */
+static s64 fr_acos_rdx(s32 v, u16 from, u16 to)
+{
+	if (to <= 29)
+		return fr_chrdx32(v, from, to);
+	return fr_chrdx_wide(v, from, to);
+}
+
 /* acos at out_radix in 64 bits, not yet clamped: at out_radix 30 and 31
  * the angle can exceed the s32 range (pi needs radix <= 29). The caller
  * has checked radix and out_radix <= 31. */
@@ -996,7 +1038,7 @@ static s64 fr_acos_wide(s32 input, u16 radix, u16 out_radix)
 		/* |input| in u32: -INT32_MIN does not fit in s32. */
 		u32 mag = sign ? 0u - (u32)input : (u32)input;
 		if (mag >= ((u32)1 << radix))
-			return sign ? fr_chrdx_wide(FR_kPI, FR_kPREC, out_radix) : 0;
+			return sign ? fr_acos_rdx(FR_kPI, FR_kPREC, out_radix) : 0;
 		input_abs = (s32)mag;
 	}
 
@@ -1012,9 +1054,9 @@ static s64 fr_acos_wide(s32 input, u16 radix, u16 out_radix)
 		s32 one_minus_x = (s32)(((u32)1 << radix) - (u32)input_abs);
 		s32 two_omx     = one_minus_x << 1;          /* 2(1-|x|) at caller radix */
 		s32 rad_native  = FR_sqrt(two_omx, radix);   /* radians at caller radix */
-		s64 rad_out     = fr_chrdx_wide(rad_native, radix, out_radix);
+		s64 rad_out     = fr_acos_rdx(rad_native, radix, out_radix);
 		if (sign)
-			rad_out = fr_chrdx_wide(FR_kPI, FR_kPREC, out_radix) - rad_out;
+			rad_out = fr_acos_rdx(FR_kPI, FR_kPREC, out_radix) - rad_out;
 		return rad_out;
 	}
 
@@ -1070,7 +1112,7 @@ static s64 fr_acos_wide(s32 input, u16 radix, u16 out_radix)
 		u16 bam = (u16)(FR_TRIG_QUADRANT - asin_bam);
 		if (sign)
 			bam = (u16)(FR_BAM_HALF - bam);  /* mirror: pi - angle */
-		return fr_chrdx_wide(FR_Q2RAD((s32)bam), 14, out_radix);
+		return fr_acos_rdx(FR_Q2RAD((s32)bam), 14, out_radix);
 	}
 }
 
@@ -1081,6 +1123,8 @@ s32 FR_acos(s32 input, u16 radix, u16 out_radix)
 {
 	if (radix > 31 || out_radix > 31)
 		return 0;
+	if (out_radix <= 29)                      /* [0, pi] fits: no clamp */
+		return (s32)fr_acos_wide(input, radix, out_radix);
 	return fr_clamp_s64(fr_acos_wide(input, radix, out_radix));
 }
 
@@ -1090,6 +1134,9 @@ s32 FR_asin(s32 input, u16 radix, u16 out_radix)
 	/* asin(x) = pi/2 - acos(x), in 64 bits, clamped once */
 	if (radix > 31 || out_radix > 31)
 		return 0;
+	if (out_radix <= 29)                      /* [-pi/2, pi/2] fits */
+		return fr_chrdx32(FR_kQ2RAD, FR_kPREC, out_radix)
+		       - (s32)fr_acos_wide(input, radix, out_radix);
 	return fr_clamp_s64(fr_chrdx_wide(FR_kQ2RAD, FR_kPREC, out_radix)
 	                    - fr_acos_wide(input, radix, out_radix));
 }
@@ -1190,6 +1237,8 @@ static s32 fr_atan2_mag(u32 uy, int yneg, u32 ux, int xneg, u16 out_radix)
 		a = a >> (FR_kPREC - out_radix);
 	else if (out_radix < FR_kPREC)
 		a = (a + ((s32)1 << (FR_kPREC - 1 - out_radix))) >> (FR_kPREC - out_radix);
+	else if (out_radix <= 29)                /* a <= pi: fits up to radix 29 */
+		a = fr_chrdx32(a, FR_kPREC, out_radix);
 	else
 		a = fr_clamp_s64(fr_chrdx_wide(a, FR_kPREC, out_radix));
 	return yneg ? -a : a;
@@ -1476,6 +1525,8 @@ s32 FR_log2(s32 input, u16 radix, u16 output_radix)
 		return FR_LOG2MIN;
 	if (radix > 31 || output_radix > 31)
 		return 0;
+	if (output_radix <= 16)                   /* narrowing: same floor */
+		return fr_log2_r16(input, radix) >> (16 - output_radix);
 	return fr_clamp_s64(fr_chrdx_wide(fr_log2_r16(input, radix), 16, output_radix));
 }
 
@@ -1493,6 +1544,14 @@ static s32 fr_log_mulk28(s32 input, u16 radix, u16 output_radix, s32 k)
 	u16 wr;
 	if (radix > 31 || output_radix > 31)
 		return 0;
+	if (output_radix <= 16)
+	{
+		/* wr is 16: no radix change before the multiply, and with
+		 * |log2| < 2^22 and |k| < 2^28 the product rounds to under 2^22,
+		 * so it is rounded to output_radix in 32 bits and cannot clamp. */
+		s32 w = (s32)(((s64)fr_log2_r16(input, radix) * k + ((s64)1 << 27)) >> 28);
+		return fr_round_shift32(w, (u16)(16 - output_radix));
+	}
 	wr = (output_radix < 16) ? 16 : output_radix;
 	l2 = fr_chrdx_wide(fr_log2_r16(input, radix), 16, wr);
 	if (l2 >  ((s64)1 << 34)) return FR_OVERFLOW_POS;

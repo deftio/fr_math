@@ -323,13 +323,13 @@ so call sites read as intent:</p>
 <tr>
   <td><code>FR_DIV_TRUNC(x, xr, y, yr)</code></td>
   <td><code>x</code>: numerator at radix <code>xr</code>; <code>y</code>: denominator at radix <code>yr</code></td>
-  <td><code>((s64)(x) &lt;&lt; (yr)) / (s32)(y)</code></td>
+  <td><code>((s64)(x) * 2^yr) / (s32)(y)</code></td>
   <td>Truncating division (rounds toward zero). This was the behavior of <code>FR_DIV</code> in v2.0.0; use it when you need exact backward compatibility or when the truncation bias is acceptable. Same zero-divisor and overflow limits as <code>FR_DIV</code>.</td>
 </tr>
 <tr>
   <td><code>FR_DIV32(x, xr, y, yr)</code></td>
   <td><code>x</code>: numerator at radix <code>xr</code>; <code>y</code>: denominator at radix <code>yr</code></td>
-  <td><code>((s32)(x) &lt;&lt; (yr)) / (s32)(y)</code></td>
+  <td><code>((s32)(x) * 2^yr) / (s32)(y)</code></td>
   <td>32-bit-only truncating path &mdash; requires |x| &lt; 2<sup>(31 &minus; yr)</sup> to avoid overflow. Use on tiny targets (PIC, AVR, 8051) where 64-bit ops pull in unwanted compiler runtime code.</td>
 </tr>
 <tr>
@@ -462,6 +462,11 @@ of wrapping.</p>
 </tr>
 </tbody>
 </table>
+
+<p>Building with <code>FR_NO_SAT</code> leaves out <code>fr_add_sat</code>, <code>fr_sub_sat</code>,
+<code>fr_neg_sat</code>, <code>fr_abs_sat</code>, <code>fr_div_sat</code> and <code>fr_rescale_sat</code> (see
+<a href="building.html#lean-build-options">lean build options</a>). <code>fr_mul</code> and
+<code>fr_mul_sat</code> are always built.</p>
 
 <p><strong>Migrating from 2.0.x.</strong> The radix-16 helpers were removed in 2.1.0:</p>
 

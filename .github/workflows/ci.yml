@@ -130,7 +130,7 @@ jobs:
           EXTRA="-Wshift-overflow=2"
         fi
         status=0
-        for defs in "" "-DFR_CORE_ONLY" "-DFR_LEAN -DFR_NO_PRINT" "-DFR_NO_STDINT"; do
+        for defs in "" "-DFR_CORE_ONLY" "-DFR_LEAN -DFR_NO_PRINT" "-DFR_LEAN -DFR_NO_PRINT -DFR_NO_SAT" "-DFR_NO_STDINT"; do
           echo "== avr-gcc $defs"
           out=$(avr-gcc -mmcu=atmega328p -Os -Wall $EXTRA $defs -Isrc \
                 -c src/FR_math.c -o build-avr.o 2>&1) || status=1

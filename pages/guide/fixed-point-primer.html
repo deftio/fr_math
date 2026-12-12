@@ -572,9 +572,9 @@ s32 right = ((s64)a &lt;&lt; 4) / b;
       the pre-scaled numerator before the divide.</li>
 </ul>
 
-<p>FR_Math provides <code>FR_DIV(x, xr, y, yr)</code> which expands to <code>((s64)(x) &lt;&lt; (yr)) / (s32)(y)</code>. The numerator is promoted to a 64-bit intermediate before the shift, so the full Q16.16 range works correctly without overflow. For the complementary remainder, <code>FR_MOD(x, y)</code> expands to <code>(x) % (y)</code> with standard C truncation-toward-zero semantics.</p>
+<p>FR_Math provides <code>FR_DIV(x, xr, y, yr)</code>, which divides <code>(s64)(x) * 2^yr</code> by <code>y</code> and rounds to nearest. The numerator is promoted to a 64-bit intermediate before it is scaled, so the full Q16.16 range works correctly without overflow. For the complementary remainder, <code>FR_MOD(x, y)</code> expands to <code>(x) % (y)</code> with standard C truncation-toward-zero semantics.</p>
 
-<p>On tiny targets (PIC, AVR, 8051) where 64-bit operations are too expensive, <code>FR_DIV32(x, xr, y, yr)</code> provides a 32-bit-only legacy path that expands to <code>((s32)(x) &lt;&lt; (yr)) / (s32)(y)</code>. Because the shift stays in 32&nbsp;bits, the numerator must satisfy <code>|x| &lt; 2<sup>(31 &minus; yr)</sup></code> or the left shift wraps before the divide.</p>
+<p>On tiny targets (PIC, AVR, 8051) where 64-bit operations are too expensive, <code>FR_DIV32(x, xr, y, yr)</code> provides a 32-bit-only legacy path that expands to <code>((s32)(x) * 2^yr) / (s32)(y)</code>. Because the product stays in 32&nbsp;bits, the numerator must satisfy <code>|x| &lt; 2<sup>(31 &minus; yr)</sup></code> or it overflows before the divide.</p>
 
 <h3>Changing radix</h3>
 

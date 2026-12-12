@@ -170,7 +170,7 @@ run-examples: examples
 
 # Build and run tests
 .PHONY: test
-test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print test-saturation test-sketches
+test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print test-saturation test-sketches test-no-sat
 
 # Every-input accuracy tests (tests/test_exhaustive.c): each function is
 # run on every input of its test domain at every radix 0..16 against a
@@ -319,6 +319,25 @@ test-trig-crest: ex-trig-crest
 	@$(EXAMPLE_DIR)/trig-crest/trig_crest_exact
 	@$(EXAMPLE_DIR)/trig-crest/trig_crest_s16_safe
 	@echo "  trig-crest: PASS"
+
+# FR_NO_SAT build: the library at strict warnings without the six optional
+# _sat functions, linked with the 2D module (which keeps using fr_mul_sat).
+# nm confirms the six are absent from the object.
+.PHONY: test-no-sat
+test-no-sat: dirs
+	@echo "Checking the FR_NO_SAT build..."
+	@$(CC) -I$(SRC_DIR) $(LIB_WARN) -Os -DFR_LEAN -DFR_NO_PRINT -DFR_NO_SAT \
+	  -c $(SRC_DIR)/FR_math.c -o $(BUILD_DIR)/FR_math_lean_nosat.o
+	@$(CC) -I$(SRC_DIR) $(LIB_WARN) -Os -DFR_NO_SAT \
+	  -c $(SRC_DIR)/FR_math.c -o $(BUILD_DIR)/FR_math_nosat.o
+	@$(CXX) -I$(SRC_DIR) $(LIB_WARN) -Os -DFR_NO_SAT \
+	  -c $(SRC_DIR)/FR_math_2D.cpp -o $(BUILD_DIR)/FR_math_2D_nosat.o
+	@if nm $(BUILD_DIR)/FR_math_nosat.o $(BUILD_DIR)/FR_math_lean_nosat.o | grep -E 'fr_(add|sub|neg|abs|div|rescale)_sat'; then \
+	  echo "  FAIL: FR_NO_SAT left optional _sat functions in the object"; exit 1; fi
+	@$(CXX) $(CXXFLAGS) -DFR_NO_SAT $(TEST_DIR)/test_no_sat.cpp \
+	  $(BUILD_DIR)/FR_math_nosat.o $(BUILD_DIR)/FR_math_2D_nosat.o $(LDFLAGS) \
+	  -o $(BUILD_DIR)/test_no_sat
+	@./$(BUILD_DIR)/test_no_sat
 
 # Crest-sensitive suites rebuilt with FR_TRIG_S16_SAFE (s16-safe crest).
 # No coverage flags — keep .gcda files belonging to the default-crest suite.
