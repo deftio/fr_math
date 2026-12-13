@@ -5,16 +5,14 @@
 Radix and saturation correctness release, from issue #23. The primer
 showed `FR_FixMuls(a, b, r)`, but the 2.0.x multiply helpers were fixed
 at radix 16. 2.1.0 replaces them with a multiply that takes the radix,
-completes the saturating arithmetic family, and fixes the radix bugs
-found while reviewing every function that shifts by a radix. Trig, log,
-power, print, waveform and 2D signatures are unchanged. With input and
-output at radix 16 the transcendental functions return the same values
-as 2.0.13, and the published accuracy table does not change.
+completes the saturating family, and fixes the radix bugs found while
+reviewing every function that shifts by a radix. Trig, log, power,
+print, waveform and 2D signatures are unchanged. At radix 16 in and out,
+the transcendental functions return the same values as 2.0.13.
 
 ### Breaking changes
 
-Three functions are removed. They have direct replacements, and no
-wrapper macros are provided:
+Three functions are removed, with no wrapper macros:
 
 | 2.0.x | 2.1.0 |
 | --- | --- |
@@ -22,154 +20,129 @@ wrapper macros are provided:
 | `FR_FixMulSat(x, y)` | `fr_mul_sat(x, y, 16)`, or the radix your data actually uses |
 | `FR_FixAddSat(x, y)` | `fr_add_sat(x, y)` |
 
-At radix 16 the results are the same, except an exact negative tie (the
-product bits below the radix equal exactly one half) now rounds away
-from zero, one LSB lower than 2.0.x. This was checked against the 2.0.13
-formulas at every radix 0..31.
+At radix 16 the results are the same, except that an exact negative tie
+now rounds away from zero (one LSB lower than 2.0.x). Checked against
+the 2.0.13 formulas at every radix 0..31.
 
 ### Added
 
-- **`fr_mul(x, y, radix)` and `fr_mul_sat(x, y, radix)`** (#23): multiply
-  at any radix 0..31, with a 64-bit product rounded to nearest, ties away
-  from zero. `fr_mul` wraps; `fr_mul_sat` clamps to `FR_OVERFLOW_POS` /
-  `FR_OVERFLOW_NEG`.
+- **`fr_mul(x, y, radix)`, `fr_mul_sat(x, y, radix)`** (#23): radix
+  0..31, 64-bit product rounded to nearest, ties away from zero. `fr_mul`
+  wraps; `fr_mul_sat` clamps to `FR_OVERFLOW_POS` / `FR_OVERFLOW_NEG`.
 - **Saturating family**: `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`,
-  `fr_abs_sat` (both map `INT32_MIN` to `INT32_MAX`), `fr_div_sat(x, y,
-  y_radix)` (result at x's radix; a zero divisor saturates by the sign of
-  x, and 0 / 0 is 0) and `fr_rescale_sat(x, in_radix, out_radix)`
-  (rounded when narrowing, saturated when widening).
-- **`fr_pow2_mulk28(x, k, radix)`**: 2^(x·k) with the exponent kept in 64
-  bits. `FR_EXP` and `FR_POW10` now call it, under the same names and
-  arguments.
-- A radix above 31 returns 0 from every new function that takes a radix,
-  before any shift.
-- **`FR_NO_SAT`** build option: leaves out `fr_add_sat`, `fr_sub_sat`,
-  `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat` and `fr_rescale_sat` (0.3 KB on
-  Cortex-M4, 0.9 KB on ATmega328P). `fr_mul` and `fr_mul_sat` stay, since
-  they share their helpers with the rest of the library and the 2D class
-  uses `fr_mul_sat`. Works on its own or with `FR_LEAN` and the other
-  options.
+  `fr_abs_sat` (`INT32_MIN` maps to `INT32_MAX`), `fr_div_sat(x, y,
+  y_radix)` (a zero divisor saturates by the sign of x; 0 / 0 is 0) and
+  `fr_rescale_sat(x, in_radix, out_radix)`.
+- **`fr_pow2_mulk28(x, k, radix)`**: the 64-bit-exponent power that
+  `FR_EXP` and `FR_POW10` now call (same names and arguments).
+- A radix above 31 returns 0 from every new function, before any shift.
+- **`FR_NO_SAT`** build option: leaves out the six saturating-family
+  functions (0.3 KB on Cortex-M4, 0.9 KB on ATmega328P); `fr_mul` and
+  `fr_mul_sat` stay. Combines with `FR_LEAN` and the other options.
 
-### Fixed: shared macros (same names and arguments)
+### Fixed: macros (same names and arguments)
 
-- **`FR_CHRDX` on 16-bit-`int` targets**: with `u16` radix arguments on
-  AVR, `r_cur - r_new` is unsigned, so the macro always shifted right and
-  every upscale went the wrong way. `FR_ADD` and `FR_SUB` inherit the fix.
-  The radixes are now compared before they are subtracted.
-- **`FR_NUM`**: the fraction is scaled in 64 bits. `FR_NUM(0, 9999, 4,
-  28)` returned -26843. It is still a constant expression for constant
-  arguments.
-- **`FR_INT(INT32_MIN, 31)`** returned 1 for -1.0. The magnitude is now
-  taken in unsigned arithmetic.
-- **`FR_PI`, `FR_TWO_PI`, `FR_HALF_PI`, `FR_THREE_HALF_PI`** used a double
-  expression, which emitted floating-point code for a runtime radix. They
-  are now built from integer constants, round to nearest, and saturate
-  where the value does not fit (π above radix 29). `make test-saturation`
-  checks that a runtime radix compiles to integer-only code.
-- **`FR_DIV`, `FR_DIV_TRUNC`, `FR_DIV32`** formed `x * 2^yr` by shifting
-  `x` left, which is undefined in C for a negative `x`. They now multiply
-  by `2^yr`: the same results (checked on 270 million inputs at every `yr`),
-  and the same code when `yr` is a constant. A zero divisor is still the
+- **Conversions on 16-bit-`int` targets (Arduino Uno, Nano)**: `I2FR`
+  shifted an `int`, so `I2FR(100, 12)` was 16384 on AVR and the
+  basic-math sketch printed `a * b = 20` instead of 3700 (present before
+  2.0.13). `I2FR` now shifts in 32 bits, and `FR_CHRDX` (widening) and
+  `FR_NUM` use it. `FR_CHRDX` with `u16` radixes also always shifted
+  right on AVR, because the radix difference was unsigned; `FR_ADD` /
+  `FR_SUB` inherit both fixes.
+- **Negative left shifts** (undefined in C) are gone from `I2FR`,
+  `FR_CHRDX`, `FR_NUM`, `FR_DIV`, `FR_DIV_TRUNC` and `FR_DIV32`, with the
+  same results and the same code for constant shifts. The `FR_DIV*`
+  change was checked on 270 million inputs. A zero divisor is still the
   caller's to avoid, as with C's `/`; `fr_div_sat` defines it.
+- **`FR_NUM`** scales the fraction in 64 bits: `FR_NUM(0, 9999, 4, 28)`
+  returned -26843.
+- **`FR_INT(INT32_MIN, 31)`** returned 1 for -1.0.
+- **`FR_PI`, `FR_TWO_PI`, `FR_HALF_PI`, `FR_THREE_HALF_PI`** emitted
+  floating-point code for a runtime radix. They are now integer-only,
+  rounded, and saturate where the value does not fit (π above radix 29).
 
 ### Fixed: transcendental functions (signatures unchanged)
 
-Each of these returned a wrong value for a valid input. The 2.0.12 sweep
-covered input radixes 0..16 with most outputs at radix 16, which is why
-none showed up there.
+Each returned a wrong value for a valid input. The 2.0.12 sweep checked
+mostly output radix 16, where none of these show.
 
-- **`FR_atan`** at input radix 31: 0.5 returned 2.678 (expected 0.4636).
-- **`FR_atan2`, `FR_acos`, `FR_asin`** at output radix 30-31: results
-  overflowed, so `FR_atan2(0, -1, 30)` returned -0.858. A result that does
-  not fit (π at radix 30) now saturates.
-- **`FR_ln`, `FR_log10`** at high output radix: ln(32) at output radix
-  29 returned -2.079 (expected 3.466). At low output radix they floored the
-  log2 result before scaling it and could lose up to one more LSB.
-- **`FR_EXP`, `FR_POW10`** at high radix: `FR_EXP(-1.0, 31)` returned 0.5.
-  At low radix the exponent was rounded at the input radix, so e^13 at
+- **`FR_atan`** at input radix 31: 0.5 returned 2.678.
+- **`FR_atan2`, `FR_acos`, `FR_asin`** at output radix 30-31 overflowed
+  (`FR_atan2(0, -1, 30)` returned -0.858). A result that does not fit now
+  saturates.
+- **`FR_ln`, `FR_log10`** at high output radix: ln(32) at radix 29
+  returned -2.079. At low output radix they lost up to one more LSB.
+- **`FR_EXP`, `FR_POW10`**: `FR_EXP(-1.0, 31)` returned 0.5, and e^13 at
   radix 1 returned 2^19.
-- **`FR_pow2`** with negative exponents above radix 16 underflowed early:
-  e^-13.3 at radix 27 returned 0.
-- **Logarithms at output radix 11-14**: the fix above moves about 800
-  individual values by one LSB, some of them away from the true value.
-  The worst-case error at every function and radix is never higher than
-  in 2.0.13.
+- **`FR_pow2`** with negative exponents above radix 16 underflowed early
+  (e^-13.3 at radix 27 returned 0).
+- At log output radix 11-14 about 800 values move by one LSB, some away
+  from the true value; the worst case at every radix is never higher
+  than in 2.0.13.
 
-### Fixed: 2D matrix class (`FR_Matrix2D_CPT`, interface unchanged)
+### Fixed: 2D matrix class (interface unchanged)
 
-- **`det()`** assumed radix 16, so at the default radix 8 small matrices
-  had a zero determinant. It now forms both products in 64 bits and rounds
-  once: `[[200, 199], [200, 200]]` at radix 16 gives exactly 200.
-- **`inv()`** divides by the exact determinant. It returns false, and
-  leaves the output unchanged, when the matrix is singular, the call
-  aliases, or an element of the inverse does not fit at the radix.
-- **`add()` / `sub()`** align the other matrix to this radix and saturate.
-  A radix-8 identity plus a radix-12 identity gave raw 4352 instead of
-  512. `sub()` no longer negates its operand (undefined at `INT32_MIN`).
-- **`operator*=(X)`** reads X at the matrix radix (it assumed radix 16).
-- **`setrotate`** works above radix 16.
-- The radix is limited to 0..30 (`FR_MAT_MAXRADIX`), so the identity's
-  1.0 fits. A larger radix falls back to `FR_MAT_DEFPREC`.
+- **`det()` / `inv()`** assumed radix 16 (small matrices at the default
+  radix 8 had a zero determinant). `det()` now forms both products in 64 bits and rounds once;
+  `inv()` returns false, output unchanged, when the matrix is singular,
+  aliased, or the inverse does not fit.
+- **`add()` / `sub()`** align the other matrix's radix and saturate;
+  **`operator*=`** reads its operand at the matrix radix; **`setrotate`**
+  works above radix 16. The radix is limited to 0..30
+  (`FR_MAT_MAXRADIX`).
+- **`ID()` on AVR** at radix 15..30 (including the constructor) built the
+  identity with a 16-bit `I2FR`: radix 15 gave -1.0 and higher radixes
+  overflowed. Fixed with `I2FR` above.
 
-### Fixed: other
+### Fixed: docs and examples
 
-- **`examples/arduino_smoke`** still called `FR_hypot_fast`, which was
-  removed in 2.0.12, so the sketch no longer compiled. `make test` now
-  builds and runs every sketch on the host.
-- **Getting started**: the first example printed π as `3.010514`; the
-  fraction digits overflowed `s32`.
-- **Size tables**: the lean-option savings in README, docs, pages,
-  `llms.txt` and `agents.md` were out of date (`FR_NO_PRINT` was listed as
-  1.8 KB, `FR_LEAN` as 3.7 KB with no target named). They are now measured
-  per target (Cortex-M4 / ATmega328P). `scripts/crossbuild_sizes.sh` now
-  rounds to the nearest 0.1 KB instead of truncating, and keeps CRLF line
-  endings when it patches the doc tables.
-- **Docs**: `FR_asin` / `FR_acos` were documented as returning
-  `FR_DOMAIN_ERROR` for |x| > 1, but they clamp the input (unchanged), and
-  `FR_log2(0)` returns `FR_LOG2MIN`, not `FR_DOMAIN_ERROR`. The primer
-  showed a five-argument `FR_ADD`.
+- **Examples that printed wrong values**: Getting Started printed π as
+  `3.010514`, and its 2D example printed `x=7 y=7` instead of (107, 57);
+  Examples section 8 printed `(0, 0)`. `examples/arduino_smoke` no longer
+  compiled (it called `FR_hypot_fast`, removed in 2.0.12).
+- **API reference**: `FR_asin` / `FR_acos` clamp |x| > 1 and `FR_log2(0)`
+  returns `FR_LOG2MIN` (both were documented as `FR_DOMAIN_ERROR`).
+  `FR_EXP_FAST` / `FR_POW10_FAST` were said to handle range like
+  `FR_EXP` / `FR_POW10`; at radix 27-31 large negative inputs come out too
+  high (`FR_EXP_FAST(INT32_MIN, 31)` is 0.5). The limit is now
+  documented. The primer showed a five-argument `FR_ADD`.
+- **Size tables** were out of date and are now measured per target;
+  `scripts/crossbuild_sizes.sh` rounds to the nearest 0.1 KB and keeps
+  CRLF line endings.
 
 ### Tests
 
-- **`tests/test_saturation.c`** (`make test-saturation`, part of `make
-  test`, about 20 s): about 10.4 billion checks against exact integer
-  references. Every new function at every radix 0..31, `fr_neg_sat` and
-  `fr_abs_sat` on every `s32`, `FR_CHRDX` and `fr_rescale_sat` at every
-  radix pair, the migration from 2.0.13, and the inverse trig, log and
-  power functions at every input and output radix pair against
-  `<math.h>` with measured error budgets. `make test-saturation-full`
-  adds every `s16` × `s16` multiply at radix 0..16.
-- **2D**: exact `det()` / `inv()` / `add()` / `sub()` / `*=` checks at
-  every radix 0..30, replacing a test that needed a diagonal of 16.0 to
-  get a nonzero determinant.
-- **`tests/fuzz_arith.cpp`** (`make fuzz-arith`): libFuzzer with ASan and
-  UBSan over the arithmetic, the conversion macros, the transcendental
-  functions at every radix and the 2D class, checked against 128-bit
-  references. `make fuzz` runs it after the print fuzzer; CI runs both.
-- **Arduino sketches** (`make test-sketches`): built and run on the host
-  through a small shim (`tests/arduino_host.h`).
-- **`tests/test_exhaustive.c`**: the `FR_EXP` / `FR_POW10` error budgets
-  at radix 0..15 are tightened to the 2.1.0 results (radix 0 went from 43%
-  to 0.0015%), so a return of the 2.0.x low-radix error fails the build.
-  2.0.13 fails exactly those rows.
-- **`make test-no-sat`** (part of `make test`): builds the library with
-  `FR_NO_SAT` at strict warnings, checks with `nm` that the six functions
-  are gone, and runs `fr_mul`, `fr_mul_sat` and the 2D class against it.
-  CI also compiles the `FR_LEAN` + `FR_NO_SAT` build with avr-gcc.
-- **`make check-docs`**: checks every documented signature and call in
-  the docs against the headers (`scripts/check_doc_signatures.py`), so
-  the kind of drift in #23 fails CI.
+All new targets are part of `make test` unless noted.
+
+- **`make test-saturation`**: about 10.4 billion checks against exact
+  references, covering every new function at every radix, `FR_CHRDX` and
+  `fr_rescale_sat` at every radix pair, and the inverse trig, log and
+  power functions at every input and output radix pair.
+  `make test-saturation-full` (not in `make test`) adds every `s16` ×
+  `s16` multiply at radix 0..16.
+- **`make fuzz-arith`**: libFuzzer with ASan and UBSan over the
+  arithmetic, conversion macros, transcendentals and 2D class against
+  128-bit references; CI runs it.
+- **2D**: exact `det` / `inv` / `add` / `sub` / `*=` checks at radix
+  0..30.
+- **`make test-int16`**: compile-time checks of the conversion macros for
+  the host and the ATmega328P (`clang --target=avr`; avr-gcc in CI).
+- **`make test-sketches`** and **`make test-doc-examples`**: the Arduino
+  sketches and the complete programs in the guides are built, run and
+  their output checked; the HTML pages must carry the same code as the
+  markdown.
+- **`make test-no-sat`**: builds with `FR_NO_SAT` and checks that the six
+  functions are gone.
+- **`make check-docs`**: documented signatures and calls are checked
+  against the headers; a removed name is accepted only in migration text.
+- **`tests/test_exhaustive.c`**: `FR_EXP` / `FR_POW10` budgets at radix
+  0..15 tightened to the 2.1.0 results; 2.0.13 fails exactly those rows.
 
 ### Speed
 
-The 64-bit work that the high-radix fixes need is skipped when the
-result is known to fit in 32 bits: `FR_atan` / `FR_atan2` and `FR_asin`
-/ `FR_acos` up to output radix 29, `FR_log2` / `FR_ln` / `FR_log10` up to
-output radix 16, and `fr_mul` / `fr_mul_sat` when both operands are
-within ±2^15. These paths give the same result bit for bit (checked
-against the 64-bit path on about a billion inputs across every radix
-pair). Host timings at Q16.16 (`compare_lfm`), fastest of six runs,
-2.0.13 → 2.1.0:
+The 64-bit work the high-radix fixes need is skipped when the result
+fits in 32 bits (bit-identical, checked on about a billion inputs). Host
+timings at Q16.16 (`compare_lfm`), fastest of six runs:
 
 | Function | 2.0.13 | 2.1.0 |
 | --- | --- | --- |
@@ -179,47 +152,35 @@ pair). Host timings at Q16.16 (`compare_lfm`), fastest of six runs,
 | exp | 3.52 ns | 3.73 ns |
 | `fr_mul` (was `FR_FixMuls`) | 2.31 ns | 3.19 ns |
 
-asin and acos keep one extra call, through the shared 64-bit body that
-serves output radix 30 and 31. `fr_mul` at Q16.16 operands needs the
-64-bit product and the rounding helper. Sin, cos, tan, sqrt, div and
-hypot run unchanged code.
+Sin, cos, tan, sqrt, div and hypot run unchanged code.
 
 ### Code size
 
-Compiled object sizes in bytes, gcc `-Os` (the Docker cross-build,
-`make size-report`), 2.0.13 → 2.1.0. Lean is `FR_LEAN` + `FR_NO_PRINT`.
+Compiled object sizes in bytes, gcc `-Os` (`make size-report`). Lean is
+`FR_LEAN` + `FR_NO_PRINT`.
 
 | Target | Full | Lean | Lean + `FR_NO_SAT` | `FR_math_2D.cpp` |
 | --- | --- | --- | --- | --- |
-| ATmega328P | 17,640 → 20,846 | 9,548 → 12,648 | 11,726 | 2,544 → 5,194 |
+| ATmega328P | 17,640 → 20,846 | 9,548 → 12,648 | 11,726 | 2,544 → 5,196 |
 | MSP430 | 14,794 → 17,582 | 8,342 → 11,170 | 10,454 | 2,156 → 4,336 |
 | Cortex-M0 | 6,754 → 7,750 | 3,694 → 4,686 | 4,422 | 908 → 1,842 |
 | Cortex-M4 | 6,396 → 7,668 | 3,552 → 4,830 | 4,526 | 914 → 1,734 |
 | ESP32-S3 | 7,444 → 8,432 | 4,126 → 5,106 | 4,818 | 1,146 → 1,890 |
 | RISC-V rv32 | 7,896 → 9,336 | 4,400 → 5,846 | 5,516 | 1,748 → 2,954 |
 
-The growth is the same in every build variant: it is the new arithmetic
-functions, their shared 64-bit helpers, 64-bit intermediates in the
-inverse trig, log and power functions, and the 32-bit fast paths above
-(about 0.8 KB on AVR and MSP430, 0.2 KB on Cortex-M). Trig, BAM, waveform and print
-code is unchanged. The 2D class roughly doubled, from the 64-bit
-`add` / `sub` / `det` / `inv` paths and the saturating `*=`.
-
-These are compiled library sizes. With `-ffunction-sections` and
-`--gc-sections` (the Arduino, PlatformIO and ESP-IDF default) a program
-links only what it calls: a Cortex-M4 program calling `fr_sin` and
-`fr_mul_sat` links 998 bytes of FR_Math, against 8,372 bytes for the
-whole library (3,042 against 21,852 bytes on an ATmega328P).
-
-The shared 64-bit helpers are kept out of line, which saves 490 bytes
-on AVR, 676 on MSP430 and 148 on Cortex-M4.
+The growth is the new arithmetic, its 64-bit helpers and intermediates,
+and the 32-bit fast paths; trig, waveform and print code is unchanged.
+These are whole-library sizes: with `-ffunction-sections` and
+`--gc-sections` (the Arduino, PlatformIO and ESP-IDF default) a
+Cortex-M4 program calling `fr_sin` and `fr_mul_sat` links 998 bytes of
+FR_Math (3,042 on an ATmega328P).
 
 ### Contributors
 
 - Issue #23 was reported by flananagans.
-- The review of the saturation and radix code, the 2.1.0 plan, the
-  fixes, the test suites, the fuzz harness, the documentation updates
-  and the doc signature check were made with Claude Code (Anthropic).
+- deftio, with Claude Code (Anthropic), OpenAI Codex and Cursor Composer,
+  reviewed and contributed to the plan, code, tests, fuzz harness and
+  documentation over several iterations. deftio is the final approver.
 
 ## Version 2.0.13 (2026)
 

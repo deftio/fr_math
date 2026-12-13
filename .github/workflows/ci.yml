@@ -140,6 +140,13 @@ jobs:
         done
         exit $status
 
+    - name: Conversion macros with 16-bit int (compile-time checks)
+      run: |
+        # tests/test_int16_macros.c is all compile-time assertions. Through
+        # 2.0.13 I2FR(100, 12) was 16384 here (basic-math printed 20).
+        avr-gcc -mmcu=atmega328p -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Werror \
+          -Isrc -fsyntax-only tests/test_int16_macros.c
+
     - name: Check lookup tables stay in flash (no RAM copy)
       run: |
         # FR_PGM puts the tables in the __flash address space on avr-gcc, so

@@ -48,7 +48,7 @@ Use the library's typedefs, not raw C types:
 ## Core macros (all UPPERCASE)
 
 ```c
-I2FR(x, r)              // integer to fixed-point: x << r
+I2FR(x, r)              // integer to fixed-point: x << r, done in 32 bits (s32 result)
 FR2I(x, r)              // fixed-point to integer: x >> r
 FR_NUM(i, f, d, r)      // build from integer + fractional digits: FR_NUM(3, 14159, 5, 16) = pi
 FR_INT(x, r)            // extract integer part (sign-aware)

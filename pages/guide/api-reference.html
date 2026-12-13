@@ -152,7 +152,7 @@ so call sites read as intent:</p>
   <td><code>I2FR(i, r)</code></td>
   <td><code>i</code>: integer; <code>r</code>: target radix in bits</td>
   <td><code>s32</code> at radix <code>r</code></td>
-  <td><code>(i) &lt;&lt; (r)</code>. No bounds check. Use when you know <code>|i|</code> fits in <code>32 &minus; r</code> signed bits.</td>
+  <td><code>i &times; 2^r</code>, as a left shift done in 32 bits (unsigned, so a negative <code>i</code> is not undefined behavior). No bounds check. Use when you know <code>|i|</code> fits in <code>32 &minus; r</code> signed bits. Through 2.0.13 the shift was done in <code>int</code>, which is 16 bits on AVR: <code>I2FR(100, 12)</code> gave 16384 on an Uno.</td>
 </tr>
 <tr>
   <td><code>FR2I(x, r)</code></td>
@@ -204,7 +204,7 @@ so call sites read as intent:</p>
   <td><code>FR_CHRDX(x, r_cur, r_new)</code></td>
   <td><code>x</code>: fixed-point value at radix <code>r_cur</code></td>
   <td>same value at radix <code>r_new</code></td>
-  <td>Expands to <code>(x) &gt;&gt; (r_cur-r_new)</code> if shrinking, or <code>(x) &lt;&lt; (r_new-r_cur)</code> if growing. Shrinking floors (loses the bottom <code>r_cur&minus;r_new</code> bits, no rounding); growing does not saturate, so the value must fit at the new radix. The radixes are compared before they are subtracted, so <code>u16</code> radix arguments work on 16-bit-<code>int</code> targets such as AVR (2.0.x always shifted right there).</td>
+  <td>Expands to <code>(x) &gt;&gt; (r_cur-r_new)</code> if shrinking, or <code>I2FR(x, r_new-r_cur)</code> if growing (32-bit, as above). Shrinking floors (loses the bottom <code>r_cur&minus;r_new</code> bits, no rounding); growing does not saturate, so the value must fit at the new radix. The radixes are compared before they are subtracted, so <code>u16</code> radix arguments work on 16-bit-<code>int</code> targets such as AVR (2.0.x always shifted right there).</td>
 </tr>
 <tr>
   <td><code>s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)</code></td>
@@ -913,18 +913,18 @@ expensive.</p>
   <td>Macro</td>
   <td>Same as <code>FR_pow2</code>.</td>
   <td><code>s32</code> at <code>radix</code>.</td>
-  <td>Shift-only variant: <code>FR_pow2(FR_SLOG2E(input), radix)</code>,
-      with the same range handling as <code>FR_EXP</code>.
-      No multiply instruction. Lower accuracy (~5&ndash;10 LSB at Q16.16).</td>
+  <td>Shift-only variant: <code>FR_pow2(FR_SLOG2E(input), radix)</code>.
+      No multiply instruction. Lower accuracy (~5&ndash;10 LSB at Q16.16).
+      The exponent is kept in 32 bits, so this follows <code>FR_EXP</code> only while <code>|input|</code> is below 1.25 &times; 2<sup>30&minus;radix</sup> (raw <code>0x50000000</code>). Past that it still returns 0 or <code>FR_OVERFLOW_POS</code> at radix 26 and below, but at radix 27&ndash;31 large negative inputs come out too high: at radix 31, <code>FR_EXP_FAST(INT32_MIN, 31)</code> (input &minus;1.0) is 0.5, not 0.368. Use <code>FR_EXP</code> there.</td>
 </tr>
 <tr>
   <td><code>FR_POW10_FAST</code></td>
   <td>Macro</td>
   <td>Same as <code>FR_pow2</code>.</td>
   <td><code>s32</code> at <code>radix</code>.</td>
-  <td>Shift-only variant: <code>FR_pow2(FR_SLOG2_10(input), radix)</code>,
-      with the same range handling as <code>FR_POW10</code>.
-      No multiply instruction.</td>
+  <td>Shift-only variant: <code>FR_pow2(FR_SLOG2_10(input), radix)</code>.
+      No multiply instruction.
+      The exponent is kept in 32 bits, so this follows <code>FR_POW10</code> only while <code>|input|</code> is below 2<sup>29&minus;radix</sup> (raw <code>0x20000000</code>). Past that it still returns 0 or <code>FR_OVERFLOW_POS</code> at radix 26 and below, but at radix 27&ndash;31 large negative inputs come out too high: at radix 31, <code>FR_POW10_FAST(INT32_MIN, 31)</code> (input &minus;1.0) is 0.5, not 0.1. Use <code>FR_POW10</code> there.</td>
 </tr>
 <tr>
   <td><code>FR_MULK28</code></td>

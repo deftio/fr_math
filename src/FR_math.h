@@ -71,8 +71,12 @@ extern "C"
 
 /*===============================================
  * Simple Fixed Point Math Conversions
- * r is radix precision in bits, converts to/from integer w truncation */
-#define I2FR(x, r) ((x) << (r))
+ * r is radix precision in bits, converts to/from integer w truncation.
+ * I2FR widens x to 32 bits before shifting: on a 16-bit-int target (AVR)
+ * 2.0.x shifted an int, so I2FR(100, 12) gave 16384. The shift is done
+ * unsigned, since shifting a negative value left is undefined in C; the
+ * result is the same two's-complement value, x * 2^r. */
+#define I2FR(x, r) ((s32)((u32)(s32)(x) << (r)))
 #define FR2I(x, r) ((x) >> (r))
 
 /*===============================================
@@ -104,10 +108,10 @@ extern "C"
  * f << r >= 2^31, e.g. FR_NUM(0, 9999, 4, 28)). Still an integer constant
  * expression when the arguments are constants. */
 #define FR_NUM(i, f, d, r) (                                           \
-    ((s32)(i) << (r)) +                                                \
+    I2FR((i), (r)) +                                                   \
     (((i) < 0)                                                         \
-        ? -((s32)(((s64)(f) << (r)) / FR_NUM_POW10(d)))                \
-        :  ((s32)(((s64)(f) << (r)) / FR_NUM_POW10(d)))))
+        ? -((s32)(((s64)(f) * ((s64)1 << (r))) / FR_NUM_POW10(d)))     \
+        :  ((s32)(((s64)(f) * ((s64)1 << (r))) / FR_NUM_POW10(d)))))
 /*
 FR_INT(x,r) convert a fixed radix variable x of radix r to an integer,
 truncating toward zero (FR2I floors). The magnitude of a negative x is
@@ -125,8 +129,10 @@ taken in unsigned arithmetic, so FR_INT(INT32_MIN, 31) is -1.
  * The radixes are compared before they are subtracted: with u16 radix
  * arguments on a 16-bit-int target (AVR) the difference is unsigned, and
  * 2.0.x always took the right-shift branch there.
+ * Widening goes through I2FR: it is done in 32 bits (an s16 x on AVR was
+ * shifted as a 16-bit int in 2.0.x) and without a negative left shift.
  */
-#define FR_CHRDX(x, r_cur, r_new) (((r_cur) >= (r_new)) ? ((x) >> ((r_cur) - (r_new))) : ((x) << ((r_new) - (r_cur))))
+#define FR_CHRDX(x, r_cur, r_new) (((r_cur) >= (r_new)) ? ((x) >> ((r_cur) - (r_new))) : I2FR((x), (r_new) - (r_cur)))
 
 /* return only the fractional part of x */
 #define FR_FRAC(x, r) ((FR_ABS(x)) & ((((s32)1 << (r)) - 1)))
@@ -598,6 +604,10 @@ static inline s32 fr_pow2_arg_slog2_10(s32 x) {
 /* Shift-only (multiply-free) base-conversion variants.
  * Lower accuracy (~5-10 LSB at Q16.16) but no multiply instruction.
  * Use these on targets where 32x32->64 multiply is expensive.
+ * The exponent stays in s32, pinned past |input| = 0x50000000 (e) or
+ * 0x20000000 (10). That still gives 0 / FR_OVERFLOW_POS at radix <= 26;
+ * at radix 27..31 large negative inputs come out too high (radix 31:
+ * FR_EXP_FAST(-1.0) = 0.5). FR_EXP / FR_POW10 have no such limit.
  */
 #define FR_EXP_FAST(input, radix)   (FR_pow2(fr_pow2_arg_slog2e(input), radix))
 #define FR_POW10_FAST(input, radix) (FR_pow2(fr_pow2_arg_slog2_10(input), radix))

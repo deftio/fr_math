@@ -170,7 +170,7 @@ run-examples: examples
 
 # Build and run tests
 .PHONY: test
-test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print test-saturation test-sketches test-no-sat
+test: dirs examples test-basic test-comprehensive test-2d test-overflow test-full test-2d-complete test-tdd test-arduino-compat test-trig-crest test-s16-safe test-exhaustive test-print test-saturation test-sketches test-no-sat test-int16 test-doc-examples
 
 # Every-input accuracy tests (tests/test_exhaustive.c): each function is
 # run on every input of its test domain at every radix 0..16 against a
@@ -236,6 +236,30 @@ test-sketches: dirs
 	@grep -q "a \* b = 3700" $(BUILD_DIR)/sketch_basic-math.out || \
 	  { echo "  FAIL: basic-math did not print a * b = 3700"; exit 1; }
 	@echo "  basic-math prints a * b = 3700: PASS"
+
+# Conversion macros on a 16-bit-int target (AVR, MSP430): every check in
+# tests/test_int16_macros.c is a compile-time assertion, so it is compiled
+# for the host and, when $(AVR_CC) has an AVR target, for the ATmega328P.
+# Through 2.0.13 I2FR(100, 12) was 16384 on the Uno. CI also runs it with
+# avr-gcc.
+AVR_CC ?= clang
+.PHONY: test-int16
+test-int16: dirs
+	@echo "Checking conversion macros for 16-bit int..."
+	@$(CC) -std=c99 -I$(SRC_DIR) $(LIB_WARN) $(TEST_DIR)/test_int16_macros.c -o $(BUILD_DIR)/test_int16_macros
+	@./$(BUILD_DIR)/test_int16_macros
+	@echo "  host: PASS"
+	@if echo 'int x;' | $(AVR_CC) --target=avr -mmcu=atmega328p -ffreestanding -x c -fsyntax-only - 2>/dev/null; then \
+	  $(AVR_CC) --target=avr -mmcu=atmega328p -ffreestanding -std=c99 -I$(SRC_DIR) $(LIB_WARN) \
+	    -fsyntax-only $(TEST_DIR)/test_int16_macros.c && echo "  AVR (16-bit int): PASS"; \
+	else echo "  AVR (16-bit int): NOT RUN, $(AVR_CC) has no AVR target (CI runs it with avr-gcc)"; fi
+
+# Complete programs in the guides (scripts/run_doc_examples.py) built,
+# run and their output checked; the HTML mirror must match the markdown.
+.PHONY: test-doc-examples
+test-doc-examples: dirs
+	@echo "Building and running the guide examples..."
+	@CXX="$(CXX)" python3 scripts/run_doc_examples.py $(BUILD_DIR)
 
 # Documented signatures and call arities in docs/, pages/, README.md,
 # llms.txt and agents.md checked against the headers

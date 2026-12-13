@@ -275,15 +275,12 @@ int main(void)
     FR_Matrix2D_CPT M;
     M.ID();                 /* identity at the default radix */
     M.setrotate(45);        /* rotate 45 degrees */
-    M.XlateI(100, 50);
+    M.XlateI(100, 50);      /* then translate by (100, 50) */
 
-    s32 px = I2FR(10, 16), py = I2FR(0, 16);
     s32 rx, ry;
-    M.XFormPtI(px, py, &rx, &ry);  /* result ~(107, 57) */
+    M.XFormPtI(10, 0, &rx, &ry);   /* integer in, integer out */
 
-    printf("x=%d y=%d\n",
-           FR2I(rx, 16),
-           FR2I(ry, 16));
+    printf("x=%d y=%d\n", (int)rx, (int)ry);   /* x=107 y=57 */
     return 0;
 }
 ```

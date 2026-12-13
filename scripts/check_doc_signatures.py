@@ -10,8 +10,12 @@ u16 radix)` must match the header's parameter types.
 This catches the kind of drift reported in issue #23, where the primer
 showed FR_FixMuls(a, b, r) for a function that took two arguments.
 
-Names the docs mention as removed (the 2.0.x FR_Fix* helpers) are allowed
-by name but not checked for arity.
+Names removed from the API (the 2.0.x FR_Fix* helpers) are accepted only
+in migration text: called with their old argument count, on a line that
+says they were removed or within the six lines after one that does
+("removed", "Migrating", "2.0.x"). Anywhere else, FR_FixMuls(a, b, r) or
+even FR_FixMuls(a, b) is reported. Release history (docs/releases.md) is
+not checked.
 
 Usage: scripts/check_doc_signatures.py [files...]
 Exit status 0 when everything matches, 1 otherwise.
@@ -28,9 +32,11 @@ DOCS = (['README.md', 'llms.txt', 'agents.md'] +
         sorted('docs/' + f for f in os.listdir(os.path.join(ROOT, 'docs')) if f.endswith('.md')) +
         sorted('pages/guide/' + f for f in os.listdir(os.path.join(ROOT, 'pages/guide')) if f.endswith('.html')) +
         ['pages/index.html'])
-# release history describes old APIs; these names may appear anywhere
-REMOVED = {'FR_FixMuls', 'FR_FixMulSat', 'FR_FixAddSat', 'FR_hypot_fast',
-           'FR_FIXMUL_S16', 'FR_FIXMULSAT_S16', 'FR_atan2_32'}
+# removed names and their old argument counts; accepted only in migration text
+REMOVED = {'FR_FixMuls': 2, 'FR_FixMulSat': 2, 'FR_FixAddSat': 2, 'FR_hypot_fast': 2,
+           'FR_FIXMUL_S16': 2, 'FR_FIXMULSAT_S16': 2, 'FR_atan2_32': 2}
+MIGRATION = re.compile(r'[Rr]emoved|Migrat|2\.0\.x')
+MIGRATION_LINES = 6
 SKIP_DOCS = {'docs/releases.md'}
 TYPES = r'(?:s8|s16|s32|s64|u8|u16|u32|u64|void|int|bool|char|const\s+char\s*\*)'
 
@@ -135,13 +141,26 @@ def main(argv):
     problems = 0
     for path in files:
         text = doc_code(path)
+        raw = open(os.path.join(ROOT, path)).read().replace('\r\n', '\n').split('\n')
         # names the doc defines itself (example helpers) and placeholders
         local = set(re.findall(r'\b' + TYPES + r'\s+\**((?:FR|fr)_\w+)\s*\([^)]*\)\s*\{', text))
         local |= set(re.findall(r'\b((?:FR|fr)_[xX]+)\b', text))
         for m in re.finditer(r'\b((?:FR|fr)_\w+)\s*\(', text):
             name = m.group(1)
             line = text.count('\n', 0, m.start()) + 1
-            if name in REMOVED or name in local:
+            if name in local:
+                continue
+            if name in REMOVED:
+                args, _ = split_args(text, m.end() - 1)
+                near = '\n'.join(raw[max(0, line - 1 - MIGRATION_LINES):line])
+                if not MIGRATION.search(near):
+                    print('%s:%d: %s was removed; it may appear only in migration text' %
+                          (path, line, name))
+                    problems += 1
+                elif args is not None and len(args) != REMOVED[name]:
+                    print('%s:%d: %s called with %d argument(s); it took %d' %
+                          (path, line, name, len(args), REMOVED[name]))
+                    problems += 1
                 continue
             if name not in api:
                 print('%s:%d: %s is not declared in the headers' % (path, line, name))
