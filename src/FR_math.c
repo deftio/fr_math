@@ -792,59 +792,208 @@ s32 fr_tan_deg(s32 deg, u16 radix)
 #endif /* FR_LEAN */
 
 /*=======================================================
- * FR_FixMuls (x*y signed, NOT saturated, round-to-nearest)
+ * Saturating and radix-aware arithmetic
  *
- * Treats x and y as fixed-point values at the same radix r and returns
- * (x*y) >> r at radix r. The user is responsible for tracking the radix
- * point and for guaranteeing the product fits in 32 bits.
- *
- * Adds 0.5 LSB (0x8000) before the shift so the result rounds to
- * nearest instead of truncating toward zero.
+ * Private helpers shared by the arithmetic below and by the
+ * transcendental functions further down. Every wide result is clamped
+ * once, at the end, by fr_clamp_s64.
  */
-s32 FR_FixMuls(s32 x, s32 y)
-{
-	int64_t v = (int64_t)x * (int64_t)y;
-	return (s32)((v + 0x8000) >> 16);
-}
 
-/*=======================================================
- * FR_FixMulSat (x*y signed, SATURATED, round-to-nearest)
- *
- * Same semantics as FR_FixMuls but clamps to [INT32_MIN, INT32_MAX] on
- * overflow instead of wrapping. The fixed-point radix is fixed at 16 bits
- * (sM.16 inputs and output). Rounds to nearest (adds 0.5 LSB before shift).
- */
-s32 FR_FixMulSat(s32 x, s32 y)
+/* Clamp a wide value to the s32 range [FR_OVERFLOW_NEG, FR_OVERFLOW_POS]. */
+/* Keep the shared 64-bit helpers out of line: inlined at every call site,
+ * their 64-bit shifts cost kilobytes on 8- and 16-bit cores. */
+#if defined(__GNUC__) || defined(__clang__)
+#define FR_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define FR_NOINLINE __declspec(noinline)
+#else
+#define FR_NOINLINE
+#endif
+
+FR_NOINLINE static s32 fr_clamp_s64(s64 v)
 {
-	int64_t v = ((int64_t)x * (int64_t)y + 0x8000) >> 16;
-	if (v >  (int64_t)0x7fffffff) return  FR_OVERFLOW_POS;
-	if (v < -(int64_t)0x80000000) return  FR_OVERFLOW_NEG;
+	if (v > (s64)0x7fffffff)
+		return FR_OVERFLOW_POS;
+	if (v < -(s64)0x7fffffff - 1)
+		return FR_OVERFLOW_NEG;
 	return (s32)v;
 }
 
-/*=======================================================
-  FR_FixAddSat (x+y saturated add)
-  programmer must align radix points before using this function
- */
-s32 FR_FixAddSat(s32 x, s32 y)
+/* u as a two's complement s32, without relying on an
+ * implementation-defined conversion. */
+static s32 fr_u32_to_s32(u32 u)
 {
-	/* Sum in unsigned space: signed overflow is undefined behavior, and
-	 * optimizers legally delete wrap-detection checks written as x + y. */
-	s32 sum = (s32)((u32)x + (u32)y);
-	if (x < 0)
-	{
-		if (y < 0 && sum >= 0)
-			return FR_OVERFLOW_NEG;
-	}
-	else
-	{
-		/* nonneg + nonneg wraps into [INT32_MIN, -2]; a zero sum (0+0)
-		 * is legitimate, so only sum < 0 signals overflow */
-		if (y >= 0 && sum < 0)
-			return FR_OVERFLOW_POS;
-	}
+	if (u & 0x80000000u)
+		return -(s32)(~u) - 1;
+	return (s32)u;
+}
+
+/* The low 32 bits of v as a signed value (two's complement wrap). */
+static s32 fr_wrap32(s64 v)
+{
+	return fr_u32_to_s32((u32)(u64)v);
+}
+
+/* v / 2^r rounded to nearest, ties away from zero. r is 0..62 and
+ * |v| < 2^63 - 2^62, which every caller guarantees. */
+FR_NOINLINE static s64 fr_round_shift(s64 v, u16 r)
+{
+	s64 half;
+	if (r == 0)
+		return v;
+	half = (s64)1 << (r - 1);
+	if (v >= 0)
+		return (v + half) >> r;
+	return -((-v + half) >> r);
+}
+
+/* v from radix `from` to radix `to` (both 0..31) in 64 bits, with the
+ * FR_CHRDX rounding: narrowing floors, widening is exact. Used where a
+ * 2.0.x result went through FR_CHRDX and overflowed s32 when widening;
+ * results that fit are unchanged. */
+FR_NOINLINE static s64 fr_chrdx_wide(s64 v, u16 from, u16 to)
+{
+	if (from >= to)
+		return v >> (from - to);
+	return v * ((s64)1 << (to - from));
+}
+
+/* 32-bit fast paths. Each gives the same value as the 64-bit helper
+ * above, for inputs where the caller has checked the result fits, so
+ * the common radixes skip the 64-bit work and the out-of-line calls. */
+
+/* fr_chrdx_wide for v >= 0 when the result fits in s32. */
+static s32 fr_chrdx32(s32 v, u16 from, u16 to)
+{
+	if (from >= to)
+		return v >> (from - to);
+	return v << (to - from);
+}
+
+/* fr_round_shift for |v| <= 2^30, r 0..31. */
+static s32 fr_round_shift32(s32 v, u16 r)
+{
+	u32 m;
+	if (r == 0)
+		return v;
+	m = (v < 0) ? 0u - (u32)v : (u32)v;
+	m = (m + ((u32)1 << (r - 1))) >> r;  /* m + half <= 2^31 */
+	return (v < 0) ? -(s32)m : (s32)m;
+}
+
+/* v in [-2^15, 2^15]: a product of two such values fits in s32. */
+#define FR_FITS15(v) ((u32)(v) + 0x8000u <= 0x10000u)
+
+/*=======================================================
+ * fr_mul / fr_mul_sat (x*y at a shared radix)
+ *
+ * x and y are fixed-point values at the same radix (0..31); the product
+ * is returned at that radix, rounded to nearest with ties away from
+ * zero. The 64-bit product is exact for every pair of s32 inputs.
+ *   fr_mul      wraps on overflow (keeps the low 32 bits).
+ *   fr_mul_sat  clamps to FR_OVERFLOW_POS / FR_OVERFLOW_NEG.
+ * A radix above 31 returns 0.
+ */
+s32 fr_mul(s32 x, s32 y, u16 radix)
+{
+	if (radix > 31)
+		return 0;
+	if (FR_FITS15(x) && FR_FITS15(y))
+		return fr_round_shift32(x * y, radix);
+	return fr_wrap32(fr_round_shift((s64)x * (s64)y, radix));
+}
+
+s32 fr_mul_sat(s32 x, s32 y, u16 radix)
+{
+	if (radix > 31)
+		return 0;
+	if (FR_FITS15(x) && FR_FITS15(y))
+		return fr_round_shift32(x * y, radix);   /* cannot saturate */
+	return fr_clamp_s64(fr_round_shift((s64)x * (s64)y, radix));
+}
+
+#ifndef FR_NO_SAT
+/*=======================================================
+ * fr_add_sat / fr_sub_sat (x+y, x-y at a shared radix, saturated)
+ *
+ * The caller aligns the radix points first. Computed in unsigned space:
+ * signed overflow is undefined behavior, and optimizers legally delete
+ * wrap-detection checks written as x + y.
+ */
+s32 fr_add_sat(s32 x, s32 y)
+{
+	s32 sum = fr_u32_to_s32((u32)x + (u32)y);
+	/* overflow only when both operands share a sign the sum lacks */
+	if ((x < 0) == (y < 0) && (sum < 0) != (x < 0))
+		return (x < 0) ? FR_OVERFLOW_NEG : FR_OVERFLOW_POS;
 	return sum;
 }
+
+s32 fr_sub_sat(s32 x, s32 y)
+{
+	s32 diff = fr_u32_to_s32((u32)x - (u32)y);
+	/* overflow only when the operands differ in sign and the
+	 * difference does not keep the sign of x */
+	if ((x < 0) != (y < 0) && (diff < 0) != (x < 0))
+		return (x < 0) ? FR_OVERFLOW_NEG : FR_OVERFLOW_POS;
+	return diff;
+}
+
+/*=======================================================
+ * fr_neg_sat / fr_abs_sat: -x and |x| with INT32_MIN -> INT32_MAX.
+ */
+s32 fr_neg_sat(s32 x)
+{
+	return (x == FR_OVERFLOW_NEG) ? FR_OVERFLOW_POS : -x;
+}
+
+s32 fr_abs_sat(s32 x)
+{
+	return (x < 0) ? fr_neg_sat(x) : x;
+}
+
+/*=======================================================
+ * fr_div_sat (x / y, saturated)
+ *
+ * x is at any radix; y is at y_radix (0..31). The quotient is at x's
+ * radix: round(x * 2^y_radix / y), ties away from zero (the same rounding
+ * as FR_DIV). It is clamped to the s32 range. A zero divisor gives
+ * FR_OVERFLOW_POS for x > 0, FR_OVERFLOW_NEG for x < 0 and 0 for 0 / 0.
+ * A y_radix above 31 returns 0.
+ */
+s32 fr_div_sat(s32 x, s32 y, u16 y_radix)
+{
+	u64 n, d, q;
+	if (y_radix > 31)
+		return 0;
+	if (y == 0)
+		return (x > 0) ? FR_OVERFLOW_POS : (x < 0) ? FR_OVERFLOW_NEG : 0;
+	/* magnitudes in unsigned space: -INT32_MIN does not fit in s32 */
+	n = (u64)((x < 0) ? 0u - (u32)x : (u32)x) << y_radix;
+	d = (u64)((y < 0) ? 0u - (u32)y : (u32)y);
+	q = (n + (d >> 1)) / d;               /* n + d/2 < 2^63 */
+	if ((x < 0) != (y < 0))
+		return (q >= 0x80000000u) ? FR_OVERFLOW_NEG : -(s32)q;
+	return (q > 0x7fffffffu) ? FR_OVERFLOW_POS : (s32)q;
+}
+
+/*=======================================================
+ * fr_rescale_sat (change radix, rounded and saturated)
+ *
+ * Converts x from in_radix to out_radix (both 0..31). Dropping
+ * fractional bits rounds to nearest, ties away from zero; adding them
+ * saturates when the value does not fit. A radix above 31 returns 0.
+ * FR_CHRDX is the cheaper macro form: it floors and does not saturate.
+ */
+s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix)
+{
+	if (in_radix > 31 || out_radix > 31)
+		return 0;
+	if (out_radix >= in_radix)
+		return fr_clamp_s64((s64)x * ((s64)1 << (out_radix - in_radix)));
+	return (s32)fr_round_shift((s64)x, (u16)(in_radix - out_radix));
+}
+#endif /* FR_NO_SAT */
 
 /* Inverse Trig
  * acos with binary search of the BAM-native quadrant table.
@@ -860,7 +1009,20 @@ s32 FR_FixAddSat(s32 x, s32 y)
  * table to find asin(|input|), then acos = pi/2 - asin (with sign handling
  * for the second quadrant).
  */
-s32 FR_acos(s32 input, u16 radix, u16 out_radix)
+/* An angle v >= 0 at radix `from` moved to out_radix, for fr_acos_wide.
+ * Every angle it produces is in [0, pi], which fits in s32 up to
+ * out_radix 29, so those take the 32-bit path. */
+static s64 fr_acos_rdx(s32 v, u16 from, u16 to)
+{
+	if (to <= 29)
+		return fr_chrdx32(v, from, to);
+	return fr_chrdx_wide(v, from, to);
+}
+
+/* acos at out_radix in 64 bits, not yet clamped: at out_radix 30 and 31
+ * the angle can exceed the s32 range (pi needs radix <= 29). The caller
+ * has checked radix and out_radix <= 31. */
+static s64 fr_acos_wide(s32 input, u16 radix, u16 out_radix)
 {
 	s32 v;
 	s16 sign;
@@ -876,7 +1038,7 @@ s32 FR_acos(s32 input, u16 radix, u16 out_radix)
 		/* |input| in u32: -INT32_MIN does not fit in s32. */
 		u32 mag = sign ? 0u - (u32)input : (u32)input;
 		if (mag >= ((u32)1 << radix))
-			return sign ? FR_CHRDX(FR_kPI, FR_kPREC, out_radix) : 0;
+			return sign ? fr_acos_rdx(FR_kPI, FR_kPREC, out_radix) : 0;
 		input_abs = (s32)mag;
 	}
 
@@ -888,13 +1050,13 @@ s32 FR_acos(s32 input, u16 radix, u16 out_radix)
 	 * means the input is > cos(7*π/256) ≈ 0.9975. */
 	if (v > gFR_SIN_TAB_Q[FR_TRIG_TABLE_SIZE - 8])
 	{
-		s32 one = (s32)1 << radix;
-		s32 one_minus_x = one - input_abs;           /* 1-|x| at caller radix */
+		/* 1 - |x| in u32: 1 << 31 does not fit in s32 at radix 31 */
+		s32 one_minus_x = (s32)(((u32)1 << radix) - (u32)input_abs);
 		s32 two_omx     = one_minus_x << 1;          /* 2(1-|x|) at caller radix */
 		s32 rad_native  = FR_sqrt(two_omx, radix);   /* radians at caller radix */
-		s32 rad_out     = FR_CHRDX(rad_native, radix, out_radix);
+		s64 rad_out     = fr_acos_rdx(rad_native, radix, out_radix);
 		if (sign)
-			rad_out = FR_CHRDX(FR_kPI, FR_kPREC, out_radix) - rad_out;
+			rad_out = fr_acos_rdx(FR_kPI, FR_kPREC, out_radix) - rad_out;
 		return rad_out;
 	}
 
@@ -950,16 +1112,33 @@ s32 FR_acos(s32 input, u16 radix, u16 out_radix)
 		u16 bam = (u16)(FR_TRIG_QUADRANT - asin_bam);
 		if (sign)
 			bam = (u16)(FR_BAM_HALF - bam);  /* mirror: pi - angle */
-		return FR_CHRDX(FR_Q2RAD(bam), 14, out_radix);
+		return fr_acos_rdx(FR_Q2RAD((s32)bam), 14, out_radix);
 	}
+}
+
+/* FR_acos — radians at out_radix, range [0, pi], saturated where pi
+ * does not fit (out_radix 30, 31). |input| >= 1.0 is clamped: it
+ * returns 0 or pi. A radix or out_radix above 31 returns 0. */
+s32 FR_acos(s32 input, u16 radix, u16 out_radix)
+{
+	if (radix > 31 || out_radix > 31)
+		return 0;
+	if (out_radix <= 29)                      /* [0, pi] fits: no clamp */
+		return (s32)fr_acos_wide(input, radix, out_radix);
+	return fr_clamp_s64(fr_acos_wide(input, radix, out_radix));
 }
 
 /* FR_asin — returns radians at out_radix. Range: [-pi/2, pi/2]. */
 s32 FR_asin(s32 input, u16 radix, u16 out_radix)
 {
-	/* asin(x) = pi/2 - acos(x) */
-	s32 half_pi = FR_CHRDX(FR_kQ2RAD, FR_kPREC, out_radix);
-	return half_pi - FR_acos(input, radix, out_radix);
+	/* asin(x) = pi/2 - acos(x), in 64 bits, clamped once */
+	if (radix > 31 || out_radix > 31)
+		return 0;
+	if (out_radix <= 29)                      /* [-pi/2, pi/2] fits */
+		return fr_chrdx32(FR_kQ2RAD, FR_kPREC, out_radix)
+		       - (s32)fr_acos_wide(input, radix, out_radix);
+	return fr_clamp_s64(fr_chrdx_wide(FR_kQ2RAD, FR_kPREC, out_radix)
+	                    - fr_acos_wide(input, radix, out_radix));
 }
 
 /* atan(i/64) for i = 0..64, radians in u0.16 (130 bytes).
@@ -997,66 +1176,110 @@ static const FR_PGM u16 gFR_ATAN_TAB[65] = {
  * The table domain is exactly [0, 1], so no input can index past it and
  * no range clamp is needed.  Worst error about 2 LSB at radix 16.
  */
+/* atan2 from magnitudes and signs. a is built at radix 16 in [0, pi],
+ * then moved to out_radix: rounded when narrowing, and in 64 bits with
+ * saturation when widening (pi does not fit above radix 29). The sign is
+ * applied last, so atan2(-y, x) == -atan2(y, x) at every output radix. */
+static s32 fr_atan2_mag(u32 uy, int yneg, u32 ux, int xneg, u16 out_radix)
+{
+	u32 mx, mn, t, idx, fr;
+	s32 a, lo, hi;
+	int axis = 1;   /* exact axis angles narrow with FR_CHRDX (floor), as 2.0.x */
+
+	if (out_radix > 31)
+		return 0;
+
+	if (ux == 0)
+	{
+		if (uy == 0)
+			return 0;
+		a = FR_kQ2RAD;                      /* pi/2 */
+	}
+	else if (uy == 0)
+	{
+		if (!xneg)
+			return 0;
+		a = FR_kPI;                         /* pi */
+		yneg = 0;                           /* atan2(0, -x) = +pi */
+	}
+	else
+	{
+		axis = 0;
+		mx = (ux > uy) ? ux : uy;
+		mn = (ux > uy) ? uy : ux;
+
+		/* Scale both by the same power of two (the angle does not change) so
+		 * mx sits in [2^15, 2^16): the ratio then keeps 16 bits whatever the
+		 * input magnitude, and mn << 16 cannot overflow u32. */
+		while (mx >= ((u32)1 << 16)) { mx >>= 1; mn >>= 1; }
+		while (mx <  ((u32)1 << 15)) { mx <<= 1; mn <<= 1; }
+
+		/* t = mn / mx in u0.16, rounded; t is in [0, 65536]. */
+		t   = ((mn << 16) + (mx >> 1)) / mx;
+		idx = t >> 10;                 /* 64 segments of 1024 */
+		fr  = t & 1023u;
+		if (idx >= 64u)
+			a = (s32)gFR_ATAN_TAB[64];  /* t == 1: exactly 45 degrees */
+		else
+		{
+			lo = (s32)gFR_ATAN_TAB[idx];
+			hi = (s32)gFR_ATAN_TAB[idx + 1u];
+			a  = lo + (((hi - lo) * (s32)fr + 512) >> 10);
+		}
+
+		/* Restore octant and quadrant (radians at radix 16). */
+		if (uy > ux) a = FR_kQ2RAD - a;     /* pi/2 - a */
+		if (xneg)    a = FR_kPI - a;        /* pi   - a */
+	}
+
+	/* Change radix on the magnitude, rounding when narrowing. */
+	if (out_radix < FR_kPREC && axis)
+		a = a >> (FR_kPREC - out_radix);
+	else if (out_radix < FR_kPREC)
+		a = (a + ((s32)1 << (FR_kPREC - 1 - out_radix))) >> (FR_kPREC - out_radix);
+	else if (out_radix <= 29)                /* a <= pi: fits up to radix 29 */
+		a = fr_chrdx32(a, FR_kPREC, out_radix);
+	else
+		a = fr_clamp_s64(fr_chrdx_wide(a, FR_kPREC, out_radix));
+	return yneg ? -a : a;
+}
+
+/* FR_atan2(y, x, out_radix) — full-circle arctangent, returns radians
+ * at the specified output radix (s32).
+ *
+ * Range: [-pi, pi], saturated to +-FR_OVERFLOW_POS where pi does not fit
+ * (out_radix 30 and 31). Returns 0 for atan2(0,0) and for out_radix > 31.
+ *
+ * Implementation: fold (x, y) into the first octant, so the ratio
+ * t = min(|x|,|y|) / max(|x|,|y|) lies in [0, 1]; one u32 divide gives t
+ * in u0.16; a 65-entry atan table with linear interpolation gives
+ * atan(t); the octant and quadrant are then restored by symmetry:
+ *   |y| > |x|   ->  pi/2 - a
+ *   x < 0       ->  pi   - a
+ *   y < 0       ->  -a
+ * The table domain is exactly [0, 1], so no input can index past it and
+ * no range clamp is needed.  Worst error about 2 LSB at radix 16.
+ */
 s32 FR_atan2(s32 y, s32 x, u16 out_radix)
 {
-	u32 ux, uy, mx, mn, t, idx, fr;
-	s32 a, lo, hi;
-
-	/* Axis cases — exact angles, no divide. */
-	if (x == 0)
-	{
-		if (y > 0) return  FR_CHRDX(FR_kQ2RAD, FR_kPREC, out_radix);     /*  pi/2 */
-		if (y < 0) return -FR_CHRDX(FR_kQ2RAD, FR_kPREC, out_radix);     /* -pi/2 */
-		return 0;
-	}
-	if (y == 0)
-		return (x > 0) ? 0 : FR_CHRDX(FR_kPI, FR_kPREC, out_radix);      /* 0 or pi */
-
 	/* Magnitudes in u32 (-INT32_MIN does not fit in s32). */
-	ux = (x < 0) ? 0u - (u32)x : (u32)x;
-	uy = (y < 0) ? 0u - (u32)y : (u32)y;
-	mx = (ux > uy) ? ux : uy;
-	mn = (ux > uy) ? uy : ux;
-
-	/* Scale both by the same power of two (the angle does not change) so
-	 * mx sits in [2^15, 2^16): the ratio then keeps 16 bits whatever the
-	 * input magnitude, and mn << 16 cannot overflow u32. */
-	while (mx >= ((u32)1 << 16)) { mx >>= 1; mn >>= 1; }
-	while (mx <  ((u32)1 << 15)) { mx <<= 1; mn <<= 1; }
-
-	/* t = mn / mx in u0.16, rounded; t is in [0, 65536]. */
-	t   = ((mn << 16) + (mx >> 1)) / mx;
-	idx = t >> 10;                 /* 64 segments of 1024 */
-	fr  = t & 1023u;
-	if (idx >= 64u)
-		a = (s32)gFR_ATAN_TAB[64];  /* t == 1: exactly 45 degrees */
-	else
-	{
-		lo = (s32)gFR_ATAN_TAB[idx];
-		hi = (s32)gFR_ATAN_TAB[idx + 1u];
-		a  = lo + (((hi - lo) * (s32)fr + 512) >> 10);
-	}
-
-	/* Restore octant and quadrant (radians at radix 16). */
-	if (uy > ux) a = FR_kQ2RAD - a;     /* pi/2 - a */
-	if (x < 0)   a = FR_kPI - a;        /* pi   - a */
-
-	/* Change radix on the magnitude, rounding when narrowing, so that
-	 * atan2(-y, x) == -atan2(y, x) exactly at every output radix. */
-	if (out_radix < FR_kPREC)
-		a = (a + ((s32)1 << (FR_kPREC - 1 - out_radix))) >> (FR_kPREC - out_radix);
-	else
-		a = FR_CHRDX(a, FR_kPREC, out_radix);
-	return (y < 0) ? -a : a;
+	u32 ux = (x < 0) ? 0u - (u32)x : (u32)x;
+	u32 uy = (y < 0) ? 0u - (u32)y : (u32)y;
+	return fr_atan2_mag(uy, y < 0, ux, x < 0, out_radix);
 }
 
 /* FR_atan(input, radix, out_radix) — arctangent of a single argument.
- * Returns radians at out_radix, range [-pi/2, pi/2].
+ * Returns radians at out_radix, range [-pi/2, pi/2]. 1.0 is formed as a
+ * u32, so radix 31 works (2.0.x wrapped 1 << 31 to a negative value).
+ * A radix above 31 returns 0.
  */
 s32 FR_atan(s32 input, u16 radix, u16 out_radix)
 {
-	s32 one = (s32)1 << radix;
-	return FR_atan2(input, one, out_radix);
+	u32 uy;
+	if (radix > 31)
+		return 0;
+	uy = (input < 0) ? 0u - (u32)input : (u32)input;
+	return fr_atan2_mag(uy, input < 0, (u32)1 << radix, 0, out_radix);
 }
 
 /* 2^f table for f in [0, 1] in 65 entries (64 segments), output in s.16
@@ -1088,46 +1311,57 @@ static const FR_PGM u32 gFR_POW2_FRAC_TAB[65] = {
  * Worst-case absolute error: ~1e-5 over [-8, 8] (65-entry table).
  * Linear interpolation leaves a small concavity error in each interval.
  */
-s32 FR_pow2(s32 input, u16 radix)
+/* 2^(input / 2^radix) for a 64-bit exponent, radix 0..31. FR_pow2 and
+ * fr_pow2_mulk28 (behind FR_EXP / FR_POW10) share it: the base-converted
+ * exponent of FR_EXP can exceed s32 at high radix while the power still
+ * fits (exp(-1.0) at radix 31), so it is kept wide until here. */
+static s32 fr_pow2_wide(s64 input, u16 er, u16 radix)
 {
-	s32 flr, frac_full, idx, frac_lo, lo, hi, mant, result;
-	u32 mask = (radix > 0) ? (((u32)1 << radix) - 1) : 0;
+	/* input is the exponent at radix er (0..47); the result is at radix */
+	s32 flr, frac_full, idx, frac_lo, lo, hi, mant;
+	u64 mask = ((u64)1 << er) - 1;
 
 	/* Mathematical floor: for positive input it's input>>radix; for
 	 * negative input we need to round toward -infinity, not toward zero.
 	 */
 	if (input >= 0)
 	{
-		flr = (s32)((u32)input >> radix);
-		frac_full = (s32)((u32)input & mask);
+		u64 f = (u64)input >> er;
+		if (f > 62u)                  /* sh > 30 below: saturates */
+			return FR_OVERFLOW_POS;
+		flr = (s32)f;
+		frac_full = (s32)(((u64)input & mask) >> (er > 16 ? er - 16 : 0));
+		if (er < 16)
+			frac_full <<= (16 - er);
 	}
 	else
 	{
-		/* Negate in u32: -INT32_MIN does not fit in s32. */
-		u32 neg = 0u - (u32)input;
-		/* 2^-n underflows to 0 once n >= 30 (the sh >= 30 check below);
-		 * returning here also keeps -nflr in range for INT32_MIN. */
-		if ((neg >> radix) >= 30u)
+		/* Negate in u64: the magnitude may not fit in a signed type. */
+		u64 neg = (u64)0 - (u64)input;
+		s32 nflr;
+		/* 2^-n is 0 at every radix 0..31 once n >= 62; returning here
+		 * also keeps -nflr in range. */
+		if ((neg >> er) >= 62u)
 			return 0;
-		s32 nflr = (s32)(neg >> radix);
-		s32 nfrc = (s32)(neg & mask);
-		if (nfrc == 0)
+		nflr = (s32)(neg >> er);
 		{
-			flr = -nflr;
-			frac_full = 0;
-		}
-		else
-		{
-			flr = -nflr - 1;          /* floor toward -inf */
-			frac_full = (s32)((1L << radix) - nfrc);
+			u64 nfrc = neg & mask;
+			if (nfrc == 0)
+			{
+				flr = -nflr;
+				frac_full = 0;
+			}
+			else
+			{
+				flr = -nflr - 1;          /* floor toward -inf */
+				/* 1 - frac at radix er, then re-radixed to 16 */
+				u64 fr = ((u64)1 << er) - nfrc;
+				frac_full = (s32)(fr >> (er > 16 ? er - 16 : 0));
+				if (er < 16)
+					frac_full <<= (16 - er);
+			}
 		}
 	}
-
-	/* frac_full is in [0, 2^radix). Re-radix it to s.16 for table lookup. */
-	if (radix > 16)
-		frac_full >>= (radix - 16);
-	else if (radix < 16)
-		frac_full <<= (16 - radix);
 	/* now frac_full is in [0, 65536) representing fractional in s.16. */
 
 	/* Top 6 bits index the table; bottom 10 are the interpolation fraction. */
@@ -1157,13 +1391,47 @@ s32 FR_pow2(s32 input, u16 radix)
 	}
 	else
 	{
-		/* mant >> -flr at radix 16, then re-radix. */
-		s32 sh = -flr;
-		if (sh >= 30)
-			return 0;                       /* underflow */
-		result = mant >> sh;
-		return FR_CHRDX(result, 16, radix);
+		/* mant * 2^flr straight to the caller's radix in one shift.
+		 * 2.0.x shifted at radix 16 first and then widened, which lost
+		 * the low bits above radix 16 (e^-13.3 at radix 27 gave 0). At
+		 * radix 16 and below the composed shift floors exactly as before. */
+		s32 t = -flr + 16 - (s32)radix;
+		if (t >= 31)
+			return 0;                       /* underflow (mant < 2^17) */
+		if (t >= 0)
+			return mant >> t;
+		return mant << -t;                  /* -t <= 14: fits */
 	}
+}
+
+s32 FR_pow2(s32 input, u16 radix)
+{
+	if (radix > 31)
+		return 0;
+	return fr_pow2_wide((s64)input, radix, radix);
+}
+
+/* fr_pow2_mulk28(x, k, radix) — 2^(x * k / 2^28), x and result at radix.
+ * k is a radix-28 constant (FR_kLOG2E_28 for e^x, FR_kLOG2_10_28 for
+ * 10^x); FR_EXP and FR_POW10 call this. The base-2 exponent x*k is kept in
+ * 64 bits and rounded at radix er = max(radix, 16): at radix 16 and above
+ * this is the 2.0.x exponent exactly, and below 16 the exponent keeps 16
+ * fractional bits instead of being rounded to the input radix (2.0.x gave
+ * 2^19 for e^13 at radix 1). An exponent of 62 or more saturates, and of
+ * -62 or less returns 0, before any scaling. */
+s32 fr_pow2_mulk28(s32 x, s32 k, u16 radix)
+{
+	s64 xk;
+	u16 er;
+	if (radix > 31)
+		return 0;
+	xk = (s64)x * k;                          /* exponent at radix + 28 */
+	if (xk >= 0 && (xk >> (28 + radix)) >= 62)
+		return FR_OVERFLOW_POS;
+	if (xk < 0 && ((-xk) >> (28 + radix)) >= 62)
+		return 0;
+	er = (radix < 16) ? 16 : radix;
+	return fr_pow2_wide((xk * ((s64)1 << (er - radix)) + ((s64)1 << 27)) >> 28, er, radix);
 }
 
 /* log2 mantissa table for m in [1, 2), m = 1 + i/64, returning log2(m)
@@ -1206,13 +1474,12 @@ static const FR_PGM u32 gFR_LOG2_MANT_TAB[65] = {
  *
  * Worst-case absolute error: ~6e-5 in log2 units (65-entry table).
  */
-s32 FR_log2(s32 input, u16 radix, u16 output_radix)
+/* log2(input) at radix 16. |log2| <= 62 for radix 0..31, so it fits. */
+static s32 fr_log2_r16(s32 input, u16 radix)
 {
-	s32 p, integer_part, idx, frac, lo, hi, mant_log2, result;
+	s32 p, integer_part, idx, frac, lo, hi, mant_log2;
 	u32 m, u;
 
-	if (input <= 0)
-		return FR_LOG2MIN;
 
 	/* Step 1: find the position of the leading 1 bit. */
 	u = (u32)input;
@@ -1246,17 +1513,58 @@ s32 FR_log2(s32 input, u16 radix, u16 output_radix)
 
 	/* Step 3: assemble. integer_part = p - radix. */
 	integer_part = p - (s32)radix;
-	result = (integer_part << 16) + mant_log2;
+	return integer_part * 65536 + mant_log2;
+}
 
-	/* Step 4: re-radix to output_radix. */
-	return FR_CHRDX(result, 16, output_radix);
+/* Step 4: re-radix to output_radix, in 64 bits so a log that fits at a
+ * high output radix is not lost (2.0.x shifted in s32: log2(32) at
+ * output radix 29 came out negative). Results that fit are unchanged. */
+s32 FR_log2(s32 input, u16 radix, u16 output_radix)
+{
+	if (input <= 0)
+		return FR_LOG2MIN;
+	if (radix > 31 || output_radix > 31)
+		return 0;
+	if (output_radix <= 16)                   /* narrowing: same floor */
+		return fr_log2_r16(input, radix) >> (16 - output_radix);
+	return fr_clamp_s64(fr_chrdx_wide(fr_log2_r16(input, radix), 16, output_radix));
+}
+
+/* log2 times a radix-28 constant k (|k| < 2^28), for ln and log10.
+ * The product is formed at radix wr = max(output_radix, 16), rounded as
+ * FR_MULK28, then rounded to output_radix (ties away from zero) and
+ * clamped once. At output radix 16 and above this is the 2.0.x result
+ * wherever that fit; below 16, 2.0.x floored log2 to the output radix
+ * before scaling, which lost up to one output LSB (ln(7.875) at radix 0
+ * gave 1). A log2 above 2^34 in magnitude cannot give an s32 result for
+ * the constants used here, so it saturates directly. */
+static s32 fr_log_mulk28(s32 input, u16 radix, u16 output_radix, s32 k)
+{
+	s64 l2, v;
+	u16 wr;
+	if (radix > 31 || output_radix > 31)
+		return 0;
+	if (output_radix <= 16)
+	{
+		/* wr is 16: no radix change before the multiply, and with
+		 * |log2| < 2^22 and |k| < 2^28 the product rounds to under 2^22,
+		 * so it is rounded to output_radix in 32 bits and cannot clamp. */
+		s32 w = (s32)(((s64)fr_log2_r16(input, radix) * k + ((s64)1 << 27)) >> 28);
+		return fr_round_shift32(w, (u16)(16 - output_radix));
+	}
+	wr = (output_radix < 16) ? 16 : output_radix;
+	l2 = fr_chrdx_wide(fr_log2_r16(input, radix), 16, wr);
+	if (l2 >  ((s64)1 << 34)) return FR_OVERFLOW_POS;
+	if (l2 < -((s64)1 << 34)) return FR_OVERFLOW_NEG;
+	v = (l2 * k + ((s64)1 << 27)) >> 28;
+	return fr_clamp_s64(fr_round_shift(v, (u16)(wr - output_radix)));
 }
 
 s32 FR_ln(s32 input, u16 radix, u16 output_radix)
 {
 	if (input <= 0)
 		return FR_LOG2MIN;      /* as FR_log2 (scaling it gave a non-sentinel) */
-	return FR_MULK28(FR_log2(input, radix, output_radix), FR_krLOG2E_28);
+	return fr_log_mulk28(input, radix, output_radix, FR_krLOG2E_28);
 }
 
 #ifndef FR_LEAN
@@ -1264,7 +1572,7 @@ s32 FR_log10(s32 input, u16 radix, u16 output_radix)
 {
 	if (input <= 0)
 		return FR_LOG2MIN;      /* as FR_log2 */
-	return FR_MULK28(FR_log2(input, radix, output_radix), FR_krLOG2_10_28);
+	return fr_log_mulk28(input, radix, output_radix, FR_krLOG2_10_28);
 }
 #endif
 
@@ -1653,7 +1961,7 @@ s32 FR_numstr(const char *s, u16 radix)
         }
     }
 
-    /* Saturate out-of-range input, like FR_FixMulSat: the magnitude
+    /* Saturate out-of-range input, like fr_mul_sat: the magnitude
      * limit is 2^31 - 1, or 2^31 for a negative value. int_part <= 2^31
      * and radix <= 31 keep the u64 arithmetic below from overflowing. */
     if (int_part > 0x80000000u)

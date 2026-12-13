@@ -294,7 +294,7 @@ int main(int /*argc*/, char * /*argv*/[])
 		a = i * 55;
 		b = 654321;
 		c = a + b;
-		s = FR_FixAddSat(a, b);
+		s = fr_add_sat(a, b);
 		printNumSigned3(a, r, b, r, c, r);
 		printf("saturated : ");
 		printNumSigned(s, r);
@@ -319,7 +319,7 @@ int main(int /*argc*/, char * /*argv*/[])
 		b = 654321;
 		c = a * b;							   // remember the prec goes radix_a + radix_b
 		printNumSigned3(a, r, b, r, c, 2 * r); // see notes in FR_math_docs for more on multiplicative precision
-		s = FR_FixMulSat(a, b);
+		s = fr_mul_sat(a, b, 16);
 		printf("saturated : ");
 		printNumSigned(s, r);
 		printf("\n");

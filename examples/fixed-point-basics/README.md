@@ -13,7 +13,7 @@ library. This example is self-contained and builds independently.
 | D | Add / subtract with radix alignment | `FR_ADD`, `FR_CHRDX` |
 | E | Multiply: precision doubling and truncation | `FR_CHRDX` |
 | F | Division (64-bit and 32-bit variants) | `FR_DIV`, `FR_DIV32` |
-| G | Saturation vs overflow | `FR_FixAddSat`, `FR_FixMulSat` |
+| G | Saturation vs overflow | `fr_add_sat`, `fr_mul_sat` |
 | H | Formatted output via putchar callback | `FR_printNumF` |
 
 ## Building

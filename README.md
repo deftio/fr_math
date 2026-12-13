@@ -1,8 +1,8 @@
 [![License](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](https://opensource.org/licenses/BSD-2-Clause)
 [![CI](https://github.com/deftio/fr_math/actions/workflows/ci.yml/badge.svg)](https://github.com/deftio/fr_math/actions/workflows/ci.yml)
-[![Coverage](https://img.shields.io/badge/coverage-99%25-brightgreen.svg)](#building-and-testing)
+[![Coverage](https://img.shields.io/badge/coverage-97%25-brightgreen.svg)](#building-and-testing)
 [![Docs](https://img.shields.io/badge/docs-online-blue.svg)](https://deftio.github.io/fr_math/)
-[![Version](https://img.shields.io/badge/version-2.0.13-blue.svg)](release_notes.md)
+[![Version](https://img.shields.io/badge/version-2.1.0-blue.svg)](release_notes.md)
 [![GitHub](https://img.shields.io/badge/GitHub-repo-181717.svg?logo=github)](https://github.com/deftio/fr_math)
 
 [![PlatformIO](https://img.shields.io/badge/PlatformIO-library-teal.svg)](https://registry.platformio.org/libraries/deftio/fr_math)
@@ -60,7 +60,7 @@ number of fractional bits available.
 
 | Area | Functions |
 | --- | --- |
-| Arithmetic | FR_ADD, FR_SUB, FR_DIV, FR_DIV32, FR_MOD, FR_FixMuls, FR_FixMulSat, FR_CHRDX |
+| Arithmetic | FR_ADD, FR_SUB, FR_DIV, FR_DIV32, FR_MOD, fr_mul, fr_mul_sat, fr_add_sat, fr_sub_sat, fr_div_sat, fr_rescale_sat, FR_CHRDX |
 | Utility | FR_MIN, FR_MAX, FR_CLAMP, FR_ABS, FR_SGN |
 | Trig (degree) | fr_sin_deg, fr_cos_deg, fr_tan_deg, FR_SinI, FR_CosI, FR_TanI |
 | Trig (radian/BAM) | fr_sin, fr_cos, fr_tan, fr_sin_bam, fr_cos_bam, fr_tan_bam |
@@ -79,34 +79,46 @@ number of fractional bits available.
 <!-- SIZE_TABLE_START -->
 | Target | Lean | Core | Full |
 |--------|-----:|-----:|-----:|
-| AVR ATmega328P | 9.3 KB | 13.8 KB | 17.2 KB |
-| AVR ATtiny85 | 9.6 KB | 14.4 KB | 17.8 KB |
-| 68HC11 | 13.6 KB | 19.3 KB | 24.7 KB |
-| MSP430 | 8.1 KB | 11.7 KB | 14.4 KB |
-| Cortex-M4 (STM32) | 3.4 KB | 4.8 KB | 6.2 KB |
-| Cortex-M0 (RP2040) | 3.6 KB | 5.0 KB | 6.5 KB |
-| ARM Thumb | 3.6 KB | 5.1 KB | 6.8 KB |
-| Xtensa LX7 (ESP32-S3) | 4.0 KB | 5.6 KB | 7.2 KB |
-| RISC-V rv32 | 4.2 KB | 6.0 KB | 7.7 KB |
-| Xtensa LX106 (ESP8266) | 4.4 KB | 6.3 KB | 8.3 KB |
-| ARM32 | 4.5 KB | 6.3 KB | 8.6 KB |
-| m68k | 4.4 KB | 6.7 KB | 8.6 KB |
-| x86-32 | 5.5 KB | 7.7 KB | 10.6 KB |
-| MIPS32 | 5.8 KB | 8.2 KB | 11.1 KB |
-| PowerPC | 6.0 KB | 8.7 KB | 12.1 KB |
-| TCC x86 | 8.1 KB | 11.9 KB | 16.4 KB |
-| RISC-V rv64 | 4.3 KB | 6.0 KB | 7.9 KB |
-| x86-64 (GCC) | 5.1 KB | 6.9 KB | 9.5 KB |
-| AArch64 (ARM64) | 5.1 KB | 7.3 KB | 10.2 KB |
-| x86-64 (Clang) | 4.8 KB | 7.0 KB | 10.2 KB |
+| AVR ATmega328P | 12.4 KB | 17.0 KB | 20.4 KB |
+| AVR ATtiny85 | 12.6 KB | 17.4 KB | 20.8 KB |
+| 68HC11 | 19.2 KB | 24.7 KB | 30.1 KB |
+| MSP430 | 10.9 KB | 14.5 KB | 17.2 KB |
+| Cortex-M4 (STM32) | 4.7 KB | 6.0 KB | 7.5 KB |
+| Cortex-M0 (RP2040) | 4.6 KB | 6.0 KB | 7.6 KB |
+| ARM Thumb | 4.7 KB | 6.2 KB | 7.8 KB |
+| Xtensa LX7 (ESP32-S3) | 5.0 KB | 6.6 KB | 8.2 KB |
+| RISC-V rv32 | 5.7 KB | 7.4 KB | 9.1 KB |
+| Xtensa LX106 (ESP8266) | 5.7 KB | 7.6 KB | 9.6 KB |
+| ARM32 | 6.2 KB | 7.9 KB | 10.2 KB |
+| m68k | 6.4 KB | 8.6 KB | 10.6 KB |
+| x86-32 | 7.8 KB | 10.1 KB | 13.0 KB |
+| MIPS32 | 8.1 KB | 10.5 KB | 13.4 KB |
+| PowerPC | 8.6 KB | 11.3 KB | 14.7 KB |
+| TCC x86 | 11.1 KB | 14.9 KB | 19.4 KB |
+| RISC-V rv64 | 5.2 KB | 7.0 KB | 8.8 KB |
+| x86-64 (GCC) | 6.4 KB | 8.3 KB | 10.8 KB |
+| AArch64 (ARM64) | 6.8 KB | 8.9 KB | 11.8 KB |
+| x86-64 (Clang) | 6.3 KB | 8.6 KB | 11.8 KB |
 <!-- SIZE_TABLE_END -->
 
 **Lean** (`-DFR_LEAN -DFR_NO_PRINT`): radian trig, inv trig, log/exp, sqrt.  
 **Core** (`-DFR_CORE_ONLY`): Lean + degree/BAM trig, log10, hypot.  
-**Full** (default): Core + formatted print, wave generators, ADSR envelope.
-Optional C++ 2D module adds ~1 KB.  
+**Full** (default): Core + formatted print, wave generators, ADSR envelope.  
 8/16-bit targets expand some 32-bit op to multiple instructions — hence the larger sizes.  
 See [Building & Testing](docs/building.md) for the full cross-compile setup.  
+
+These are compiled library sizes: all of `FR_math.c` in one object
+file. A program usually links much less. When `FR_math.c` is compiled
+with `-ffunction-sections -fdata-sections`, each function gets its own
+section, and linking with `-Wl,--gc-sections` drops every section that
+nothing calls. Arduino, PlatformIO and ESP-IDF builds do this by default.
+For example, a Cortex-M4 program that calls only `fr_sin` and
+`fr_mul_sat` links 998 bytes of FR_Math, against 8,372 bytes with the
+whole library linked. On an ATmega328P it is 3,042 against 21,852
+bytes, counting the compiler's 64-bit helpers.
+
+The optional C++ 2D module (`FR_math_2D.cpp`) is 1.7 KB on Cortex-M4
+and 5.1 KB on an ATmega328P, before the linker drops unused methods.
 
 **Tables stay in flash on AVR:** on classic AVR (ATmega, ATtiny) avr-gcc
 normally copies `const` data into RAM at startup. FR_Math marks its lookup
@@ -120,18 +132,28 @@ tables in flash anyway.
 
 ### Lean build options
 
-Three compile-time `#define` guards let you strip optional subsystems
+Compile-time `#define` guards let you strip optional subsystems
 for ROM-constrained targets. Define them before including `FR_math.h`
 (or pass `-D` on the compiler command line):
 
-| Define | What it removes | Typical savings |
-| --- | --- | --- |
-| FR_CORE_ONLY | Everything below (print + waves) | ~2.5 KB |
-| FR_NO_PRINT | FR_printNumF, FR_printNumD, FR_printNumH (and their _ctx forms), FR_numstr | ~1.8 KB |
-| FR_NO_WAVES | fr_wave_* (6 shapes), fr_adsr_* (ADSR envelope), FR_HZ2BAM_INC | ~0.6 KB |
+| Define | What it removes | Saves (Cortex-M4 / ATmega328P) |
+|---|---|---|
+| `FR_LEAN` | Degree trig, BAM tan, angle converters, `FR_log10`, `FR_hypot`, waves + ADSR | 1.7 KB / 5.8 KB |
+| `FR_CORE_ONLY` | Print + waves (shorthand for `FR_NO_PRINT` + `FR_NO_WAVES`) | 1.4 KB / 3.3 KB |
+| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH` (and their `_ctx` forms), `FR_numstr` | 1.0 KB / 2.2 KB |
+| `FR_NO_WAVES` | `fr_wave_*` (6 shapes), `fr_adsr_*` (ADSR envelope), `FR_HZ2BAM_INC` | 0.4 KB / 1.1 KB |
+| `FR_NO_SAT` | `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat`, `fr_rescale_sat` | 0.3 KB / 0.9 KB |
+
+Savings are measured against the full build of `FR_math.c` (gcc `-Os`).
 
 `FR_CORE_ONLY` is a convenience shorthand that defines both
 `FR_NO_PRINT` and `FR_NO_WAVES` in one step.
+
+`FR_NO_SAT` works on its own or with any of the others. It keeps
+`fr_mul` and `fr_mul_sat`: they share their helpers with the rest of the
+library, and the 2D class uses `fr_mul_sat`. Set it for the whole build
+(`-DFR_NO_SAT` or `build_flags`), since it must be seen when `FR_math.c`
+is compiled.
 
 **Trig crest (`FR_TRIG_S16_SAFE`, default off):** sin/cos return s15.16 with
 an exact ±1.0 crest (±65536). That is correct by design. If a caller

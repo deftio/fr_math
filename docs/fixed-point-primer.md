@@ -421,10 +421,11 @@ s32 sum_r6  = a_as_r6 + b;   /* now at radix 6 */
 
 Neither option is wrong — the right call depends on what
 the next operation in your pipeline needs. FR_Math hands you
-`FR_ADD(x, xr, y, yr, r)` which does the alignment for
-you and produces a result at whatever radix `r` you
-request. The macro picks the shift direction; you just say what
-radix you want out.
+`FR_ADD(x, xr, y, yr)`, which aligns `y` to `x`'s radix and adds
+it into `x` in place. The macro picks the shift direction. For
+an explicit radix change with rounding and saturation, use
+`fr_rescale_sat(x, from, to)`; for a saturating add of two
+values that are already aligned, use `fr_add_sat(x, y)`.
 
 ### Multiplication
 
@@ -456,24 +457,35 @@ s32 c = (s32)(raw >> 4);           /* 7.875 at radix 4 = 126 = 0x7E */
 You almost never want to write those shifts by hand. FR_Math
 gives you two spellings of the same idea:
 
-- `FR_FixMuls(a, b, r)` — multiply two
-  same-radix-`r` values and return the product at
-  radix `r`. Uses an `int64_t`
+- `fr_mul(a, b, r)` — multiply two
+  same-radix-`r` values (any radix 0..31) and return the
+  product at radix `r`. Uses an `int64_t`
   intermediate so the 32-bit intermediate overflow trap
-  doesn't fire. **Rounds to nearest** (adds
-  0.5 LSB before the shift) — no clamp.
-- `FR_FixMulSat(a, b, r)` — same shape with the
-  same round-to-nearest, but
+  doesn't fire. **Rounds to nearest**, ties away from zero.
+  Wraps if the product does not fit.
+- `fr_mul_sat(a, b, r)` — same shape with the
+  same rounding, but
   saturates to `FR_OVERFLOW_POS` /
   `FR_OVERFLOW_NEG` if the result wouldn't
   fit. Prefer this one by default unless you've proven
   the product stays in range.
 
+```c
+s32 a = I2FR(3, 4) | (1 << 3);    /* 3.5 at radix 4  */
+s32 b = I2FR(2, 4) | (1 << 2);    /* 2.25 at radix 4 */
+s32 c = fr_mul_sat(a, b, 4);      /* 7.875 at radix 4 = 126 */
+```
+
+For old Q16.16 code, `fr_mul(a, b, 16)` is what 2.0.x called
+`FR_FixMuls(a, b)`, and `fr_mul_sat(a, b, 16)` was
+`FR_FixMulSat(a, b)`.
+
 For the mixed-radix case — multiplying an
 `s11.4` by an `s9.6` and landing the answer at
 radix 8 — the same pattern applies: promote to `int64_t`,
 multiply, and shift by `(ar + br - r)` to reach the
-desired output radix.
+desired output radix. Alternatively, bring both operands to one
+radix with `fr_rescale_sat` and use `fr_mul_sat`.
 
 ### Division
 
@@ -532,13 +544,13 @@ Three things to watch for:
   `−b / 2` (for a negative numerator) to the pre-scaled numerator
   before the divide.
 
-FR_Math provides `FR_DIV(x, xr, y, yr)` which expands to
-`((s64)(x) << (yr)) / (s32)(y)`. The numerator is promoted to
-a 64-bit intermediate before the shift, so the full Q16.16 range
-works correctly without overflow. For tiny targets where 64-bit
+FR_Math provides `FR_DIV(x, xr, y, yr)`, which divides
+`(s64)(x) * 2^yr` by `y` and rounds to nearest. The numerator is
+promoted to a 64-bit intermediate before it is scaled, so the full
+Q16.16 range works correctly without overflow. For tiny targets where 64-bit
 ops are too expensive (PIC, AVR, 8051), `FR_DIV32(x, xr, y, yr)`
 is the 32-bit-only path — it requires `|x| < 2^(31 − yr)` to
-avoid overflow in the intermediate shift. For the complementary
+avoid overflow in the intermediate product. For the complementary
 remainder, `FR_MOD(x, y)` expands to `(x) % (y)` with standard
 C truncation-toward-zero semantics.
 
@@ -635,22 +647,29 @@ to engage for a given piece of code.
    chips — even sdcc on an 8051 handles it, slowly but
    correctly.
 2. **Saturating variants for the common operations.**
-   `FR_FixMulSat` and `FR_FixAddSat` clamp
+   `fr_mul_sat`, `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`,
+   `fr_abs_sat`, `fr_div_sat` and `fr_rescale_sat` clamp
    the result to `FR_OVERFLOW_POS` (aliases
    `INT32_MAX`) or `FR_OVERFLOW_NEG`
    (aliases `INT32_MIN`, i.e. `0x80000000`) instead of wrapping.
+   `fr_neg_sat` and `fr_abs_sat` also cover the one input that
+   plain negation cannot: `-INT32_MIN` does not fit in `s32`, so
+   `FR_ABS(INT32_MIN)` is undefined while `fr_abs_sat` returns
+   `INT32_MAX`. `fr_div_sat` defines division by zero: the
+   result saturates by the sign of the numerator, and `0 / 0` is 0.
    Think of saturation as the DSP convention: if the answer
    won't fit, return the nearest value that will. Better to
    lose precision at the extremes than to wrap a big positive
    number into a big negative one.
 3. **Sentinel returns from functions that can fail.**
    A handful of functions have inputs that are simply not in
-   their domain: `FR_sqrt(-1)`, `FR_log2(0)`,
-   `FR_asin(x)` with `|x| > 1`, and so
-   on. These return `FR_DOMAIN_ERROR`
-   (`INT32_MIN`, i.e. `0x80000000` — the same value as
-   `FR_OVERFLOW_NEG`). You check for it with a plain
-   `if`.
+   their domain. `FR_sqrt` returns
+   `FR_DOMAIN_ERROR` (`INT32_MIN`, i.e. `0x80000000` — the
+   same value as `FR_OVERFLOW_NEG`) for a negative input; the
+   logarithms return `FR_LOG2MIN` for an input of zero or less.
+   You check for either with a plain `if`. `FR_acos` and
+   `FR_asin` do not fail: an input with `|x| > 1` is clamped to
+   ±1.
 
 In practice: call the saturating variants by default, check for
 `FR_DOMAIN_ERROR` after any function whose input you

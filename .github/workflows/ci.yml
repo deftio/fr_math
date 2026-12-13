@@ -44,6 +44,10 @@ jobs:
     - name: Run tests
       run: make test
 
+    - name: Check documented signatures against the headers
+      if: matrix.os == 'ubuntu-latest' && matrix.compiler == 'gcc'
+      run: make check-docs
+
     - name: Generate size report
       run: |
         echo "## Build Size Report (${{ matrix.os }} - ${{ matrix.compiler }})" >> $GITHUB_STEP_SUMMARY
@@ -126,7 +130,7 @@ jobs:
           EXTRA="-Wshift-overflow=2"
         fi
         status=0
-        for defs in "" "-DFR_CORE_ONLY" "-DFR_LEAN -DFR_NO_PRINT" "-DFR_NO_STDINT"; do
+        for defs in "" "-DFR_CORE_ONLY" "-DFR_LEAN -DFR_NO_PRINT" "-DFR_LEAN -DFR_NO_PRINT -DFR_NO_SAT" "-DFR_NO_STDINT"; do
           echo "== avr-gcc $defs"
           out=$(avr-gcc -mmcu=atmega328p -Os -Wall $EXTRA $defs -Isrc \
                 -c src/FR_math.c -o build-avr.o 2>&1) || status=1
@@ -135,6 +139,13 @@ jobs:
           avr-size build-avr.o || true
         done
         exit $status
+
+    - name: Conversion macros with 16-bit int (compile-time checks)
+      run: |
+        # tests/test_int16_macros.c is all compile-time assertions. Through
+        # 2.0.13 I2FR(100, 12) was 16384 here (basic-math printed 20).
+        avr-gcc -mmcu=atmega328p -std=c99 -Wall -Wextra -Wpedantic -Wconversion -Werror \
+          -Isrc -fsyntax-only tests/test_int16_macros.c
 
     - name: Check lookup tables stay in flash (no RAM copy)
       run: |
@@ -219,22 +230,24 @@ jobs:
     - name: Build and test with the shift-overflow checker
       run: make test-shift
 
-  # Coverage-guided fuzzing of the print and parse functions
-  # (tests/fuzz_print.c): libFuzzer with ASan + UBSan, every output
-  # checked against the references in tests/fr_print_oracle.h. A
-  # mismatch or sanitizer report fails the job and uploads the input
-  # (replay: make fuzz, then ./build/fuzz_print <file>). The seeded
-  # every-input suite (make test-print) already runs in the jobs above.
+  # Coverage-guided fuzzing, libFuzzer with ASan + UBSan, 120 s each:
+  # the print and parse functions (tests/fuzz_print.c, checked against
+  # tests/fr_print_oracle.h) and the arithmetic, conversion macros,
+  # transcendentals and 2D class (tests/fuzz_arith.cpp, checked against
+  # tests/fr_arith_oracle.h and 128-bit references). A mismatch or
+  # sanitizer report fails the job and uploads the input (replay:
+  # make fuzz, then ./build/fuzz_print or ./build/fuzz_arith <file>).
+  # The seeded every-input suites already run in the jobs above.
   fuzz:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
     - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       with:
         persist-credentials: false
 
-    - name: Fuzz print and parse functions (libFuzzer, 120 s)
+    - name: Fuzz print/parse and arithmetic (libFuzzer, 120 s each)
       run: make fuzz FUZZ_TIME=120
 
     - name: Upload the failing input

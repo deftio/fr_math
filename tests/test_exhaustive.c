@@ -55,8 +55,9 @@ static int g_fail = 0;
 /*---------------------------------------------------------------------
  * Budgets: worst error measured for this version (every input in the
  * domains below), x1.1 rounded up to two digits. Per radix where the
- * error depends on it: FR_EXP/FR_POW10 compute the base-2 exponent at the
- * input radix, so its rounding (2^-r) dominates at low radix; asin/acos
+ * error depends on it. FR_EXP/FR_POW10 keep 16 fractional bits of the
+ * base-2 exponent at every radix since 2.1.0, so their budgets are nearly
+ * flat (the _FAST forms still round it at the input radix); asin/acos
  * at radix 0 only see -1, 0, 1.
  */
 typedef struct { const char *name; double all; double r[17]; } budget_t;
@@ -72,8 +73,9 @@ static const budget_t g_budgets[] = {
     {"FR_sqrt", 0.5, {0}}, {"FR_hypot", 0.5, {0}}, {"FR_hypot_fast8", 0.14, {0}},
     {"FR_log2", 4.4, {0}}, {"FR_ln", 3.6, {0}}, {"FR_log10", 1.9, {0}},
     {"FR_pow2", 0.0022, {0}},
-    {"FR_EXP", 0, {43, 21, 9.4, 4.8, 2.4, 1.2, 0.60, 0.30, 0.16, 0.076, 0.039, 0.021, 0.012, 0.0068, 0.0046, 0.0035, 0.0028}},
-    {"FR_POW10", 0, {38, 21, 8.7, 4.7, 2.5, 1.2, 0.60, 0.30, 0.16, 0.076, 0.039, 0.021, 0.012, 0.0069, 0.0046, 0.0033, 0.0028}},
+    /* 2.1.0: tightened from 43% / 38% at radix 0 (2.0.13) to the 2.1.0 errors */
+    {"FR_EXP", 0, {0.0015, 0.0022, 0.0022, 0.0022, 0.0022, 0.0026, 0.0027, 0.0027, 0.0027, 0.0028, 0.0028, 0.0028, 0.0028, 0.0028, 0.0028, 0.0028, 0.0028}},
+    {"FR_POW10", 0, {0.00088, 0.0011, 0.0018, 0.0018, 0.0018, 0.0019, 0.0025, 0.0025, 0.0025, 0.0025, 0.0025, 0.0026, 0.0027, 0.0027, 0.0028, 0.0028, 0.0028}},
     {"FR_EXP_FAST", 0, {82, 32, 14, 11, 7.8, 4.8, 3.2, 1.8, 1.1, 0.54, 0.32, 0.17, 0.087, 0.047, 0.026, 0.017, 0.012}},
     {"FR_POW10_FAST", 0, {64, 52, 32, 20, 13, 6.8, 3.9, 2.5, 1.3, 0.74, 0.42, 0.23, 0.12, 0.064, 0.038, 0.025, 0.017}},
 };

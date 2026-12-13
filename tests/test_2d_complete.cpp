@@ -249,33 +249,142 @@ int test_fast_mode() {
     return TEST_PASS;
 }
 
-/* Dark-corner branches in FR_math_2D.cpp::inv() that the main tests
- * don't hit. Two distinct lines:
- *   1. inv(&this) self-alias guard → returns false
- *   2. in-place inv() success path → `*this = n; return true;`
- *
- * Both require a matrix with a non-zero det(). Note that det() uses
- * FR_FixMulSat internally, which assumes a hard-wired radix 16, so
- * the `m*m` product underflows to zero unless the diagonal values
- * are large enough — at radix 8 that means m >= I2FR(16, 8). */
+/* inv() aliasing and in-place branches, on an ordinary matrix at the
+ * default radix 8. (2.0.x computed det() through a radix-16 multiply, so
+ * this test needed a diagonal of 16.0 to get a nonzero determinant.) */
 int test_inv_edge_branches() {
     FR_Matrix2D_CPT mat(8);
 
-    /* Diagonal matrix with large enough values that det() != 0. */
-    mat.set(I2FR(16, 8), 0, I2FR(1, 8),
-            0, I2FR(16, 8), I2FR(2, 8), 8);
-    if (mat.det() == 0) return TEST_FAIL;
+    /* diag(2, 4) with translation (1, 2) */
+    mat.set(I2FR(2, 8), 0, I2FR(1, 8),
+            0, I2FR(4, 8), I2FR(2, 8), 8);
+    if (mat.det() != I2FR(8, 8)) return TEST_FAIL;
 
-    /* Self-alias check: inv(&mat) on an invertible mat → returns false. */
+    /* Self-alias check: inv(&mat) on an invertible mat returns false. */
     bool ok = mat.inv(&mat);
     if (ok) return TEST_FAIL;
 
-    /* In-place inv() on an invertible mat → hits `*this = n; return true`. */
-    mat.set(I2FR(16, 8), 0, I2FR(1, 8),
-            0, I2FR(16, 8), I2FR(2, 8), 8);
+    /* In-place inv(): diag(0.5, 0.25), translation (-0.5, -0.5) */
     ok = mat.inv();
     if (!ok) return TEST_FAIL;
+    if (mat.m00 != 128 || mat.m11 != 64 || mat.m02 != -128 || mat.m12 != -128 ||
+        mat.m01 != 0 || mat.m10 != 0 || mat.radix != 8) return TEST_FAIL;
 
+    return TEST_PASS;
+}
+
+/* round(v * 2^r), ties away from zero, for small exact test values */
+static s32 rnd_r(double v, int r) {
+    double s = v * (double)((s64)1 << r);
+    return (s32)(s >= 0 ? (s64)(s + 0.5) : -(s64)(-s + 0.5));
+}
+
+/* 2.1.0: every matrix operation honors the matrix radix, 0..30. */
+int test_radix_correctness() {
+    for (int r = 0; r <= 30; r++) {
+        FR_Matrix2D_CPT I(r), J(r);
+        /* identity: determinant 1.0, inverse identity */
+        if (I.det() != ((s32)1 << r)) return TEST_FAIL;
+        if (!I.inv(&J)) return TEST_FAIL;
+        if (J.m00 != ((s32)1 << r) || J.m11 != ((s32)1 << r) || J.m01 || J.m10 ||
+            J.m02 || J.m12) return TEST_FAIL;
+
+        /* diag(2, 4), translation (10, 20): inverse diag(0.5, 0.25),
+         * translation (-5, -5), each rounded at radix r */
+        if (r <= 26) {
+            FR_Matrix2D_CPT M(r), N(r);
+            M.set(I2FR(2, r), 0, I2FR(10, r), 0, I2FR(4, r), I2FR(20, r), (u16)r);
+            if (M.det() != I2FR(8, r)) return TEST_FAIL;
+            if (!M.inv(&N)) return TEST_FAIL;
+            if (N.m00 != rnd_r(0.5, r) || N.m11 != rnd_r(0.25, r) ||
+                N.m02 != -I2FR(5, r) || N.m12 != -I2FR(5, r)) return TEST_FAIL;
+        }
+
+        /* operator*=: the scalar is at the matrix radix */
+        if (r <= 29) {
+            FR_Matrix2D_CPT S(r);
+            S *= I2FR(2, r);
+            if (S.m00 != I2FR(2, r) || S.m11 != I2FR(2, r)) return TEST_FAIL;
+        }
+
+        /* add / sub with a matrix at another radix (12): aligned first */
+        if (r <= 29) {
+            FR_Matrix2D_CPT A(r), B(12);
+            A.add(&B);
+            if (A.m00 != I2FR(2, r) || A.m11 != I2FR(2, r)) return TEST_FAIL;
+            A.sub(&B);
+            A.sub(&B);
+            if (A.m00 != 0 || A.m11 != 0) return TEST_FAIL;
+        }
+
+        /* rotation by 90 degrees at radix r (2.0.x shifted by a negative
+         * amount above radix 16) */
+        FR_Matrix2D_CPT R(r);
+        R.setrotate(90);
+        if (R.m00 != 0 || R.m11 != 0 || R.m10 != ((s32)1 << r) || R.m01 != -((s32)1 << r))
+            return TEST_FAIL;
+    }
+
+    /* determinant cancellation: [[200,199],[200,200]] at radix 16 has
+     * determinant 200, although 200*200 alone overflows s15.16 */
+    {
+        FR_Matrix2D_CPT M(16);
+        M.set(I2FR(200, 16), I2FR(199, 16), 0, I2FR(200, 16), I2FR(200, 16), 0, 16);
+        if (M.det() != I2FR(200, 16)) return TEST_FAIL;
+    }
+
+    /* a determinant that rounds to zero at the matrix radix still inverts:
+     * diag of raw 1 at radix 8 (1/256) has inverse diagonal 256.0 */
+    {
+        FR_Matrix2D_CPT M(8), N(8);
+        M.set(1, 0, 0, 0, 1, 0, 8);
+        if (M.det() != 0) return TEST_FAIL;
+        if (!M.inv(&N) || N.m00 != 65536 || N.m11 != 65536) return TEST_FAIL;
+    }
+
+    /* an inverse that does not fit fails and leaves the output unchanged:
+     * raw 1 at radix 24 has inverse 2^24, which does not fit at radix 24 */
+    {
+        FR_Matrix2D_CPT M(24), N(24);
+        M.set(1, 0, 0, 0, 1, 0, 24);
+        N.set(7, 7, 7, 7, 7, 7, 24);
+        if (M.inv(&N)) return TEST_FAIL;
+        if (N.m00 != 7 || N.m12 != 7) return TEST_FAIL;
+    }
+
+    /* sub() of INT32_MIN saturates (2.0.x negated it: undefined behavior) */
+    {
+        FR_Matrix2D_CPT A(16), B(16);
+        A.set(0, 0, 0, 0, 0, 0, 16);
+        B.set((s32)0x80000000, 0, 0, 0, 0, 0, 16);
+        A.sub(&B);
+        if (A.m00 != FR_OVERFLOW_POS) return TEST_FAIL;
+    }
+
+    /* invalid radix falls back to FR_MAT_DEFPREC */
+    {
+        FR_Matrix2D_CPT A(31);
+        if (A.radix != FR_MAT_DEFPREC) return TEST_FAIL;
+        A.set(1, 0, 0, 0, 1, 0, 40);
+        if (A.radix != FR_MAT_DEFPREC) return TEST_FAIL;
+    }
+
+    /* round trip: rotation and scale, M * inv(M) within a few LSB of I */
+    for (int r = 12; r <= 24; r += 4) {
+        for (int deg = 0; deg < 360; deg += 7) {
+            FR_Matrix2D_CPT M(r), N(r);
+            M.setrotate((s16)deg);
+            M.m02 = I2FR(3, r);
+            M.m12 = -I2FR(2, r);
+            if (!M.inv(&N)) return TEST_FAIL;
+            s64 p00 = ((s64)M.m00 * N.m00 + (s64)M.m01 * N.m10) >> r;
+            s64 p01 = ((s64)M.m00 * N.m01 + (s64)M.m01 * N.m11) >> r;
+            s64 one = (s64)1 << r;
+            s64 tol = 4 + (one >> 14);   /* sin/cos carry 16 bits */
+            if (p00 - one > tol || one - p00 > tol || p01 > tol || -p01 > tol)
+                return TEST_FAIL;
+        }
+    }
     return TEST_PASS;
 }
 
@@ -323,6 +432,7 @@ int main() {
     RUN_TEST(test_matrix_ops);
     RUN_TEST(test_det_inv);
     RUN_TEST(test_inv_edge_branches);
+    RUN_TEST(test_radix_correctness);
 
     printf("\nOptimizations:\n");
     RUN_TEST(test_fast_mode);

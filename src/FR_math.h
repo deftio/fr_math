@@ -32,8 +32,8 @@
 #ifndef __FR_Math_h__
 #define __FR_Math_h__
 
-#define FR_MATH_VERSION     "2.0.13"
-#define FR_MATH_VERSION_HEX  0x02000D  /* major << 16 | minor << 8 | patch */
+#define FR_MATH_VERSION     "2.1.0"
+#define FR_MATH_VERSION_HEX  0x020100  /* major << 16 | minor << 8 | patch */
 
 #ifdef FR_CORE_ONLY
 #define FR_NO_PRINT
@@ -71,8 +71,12 @@ extern "C"
 
 /*===============================================
  * Simple Fixed Point Math Conversions
- * r is radix precision in bits, converts to/from integer w truncation */
-#define I2FR(x, r) ((x) << (r))
+ * r is radix precision in bits, converts to/from integer w truncation.
+ * I2FR widens x to 32 bits before shifting: on a 16-bit-int target (AVR)
+ * 2.0.x shifted an int, so I2FR(100, 12) gave 16384. The shift is done
+ * unsigned, since shifting a negative value left is undefined in C; the
+ * result is the same two's-complement value, x * 2^r. */
+#define I2FR(x, r) ((s32)((u32)(s32)(x) << (r)))
 #define FR2I(x, r) ((x) >> (r))
 
 /*===============================================
@@ -99,22 +103,36 @@ extern "C"
     ((d) == 6) ? 1000000L :                                            \
     ((d) == 7) ? 10000000L :                                           \
     ((d) == 8) ? 100000000L : 1000000000L)
+/* The fraction is scaled in 64 bits, so every f with d <= 9 works at
+ * every radix 0..31 where the value itself fits (2.0.x overflowed for
+ * f << r >= 2^31, e.g. FR_NUM(0, 9999, 4, 28)). Still an integer constant
+ * expression when the arguments are constants. */
 #define FR_NUM(i, f, d, r) (                                           \
-    ((s32)(i) << (r)) +                                                \
+    I2FR((i), (r)) +                                                   \
     (((i) < 0)                                                         \
-        ? -((s32)(((s32)(f) << (r)) / FR_NUM_POW10(d)))                \
-        :  ((s32)(((s32)(f) << (r)) / FR_NUM_POW10(d)))))
+        ? -((s32)(((s64)(f) * ((s64)1 << (r))) / FR_NUM_POW10(d)))     \
+        :  ((s32)(((s64)(f) * ((s64)1 << (r))) / FR_NUM_POW10(d)))))
 /*
-FR_INT(x,r) convert a fixed radix variable x of radix r to an integer
+FR_INT(x,r) convert a fixed radix variable x of radix r to an integer,
+truncating toward zero (FR2I floors). The magnitude of a negative x is
+taken in unsigned arithmetic, so FR_INT(INT32_MIN, 31) is -1.
 */
-#define FR_INT(x, r) (((x) < 0) ? -((-(x)) >> (r)) : ((x) >> (r)))
+#define FR_INT(x, r) (((x) < 0)                                        \
+    ? (s32)(0u - ((0u - (u32)(x)) >> (r)))                             \
+    : (s32)((x) >> (r)))
 
 /* Change Radix (x,current_radix, new_radix)
  * change number from its current fixed radix (can be 0 or integer) to a new fixed radix
- * Useful when dealing with numbers with mixed radixes.  This is a MACRO so
- * this code expands in place and x is modified.
+ * Useful when dealing with numbers with mixed radixes. This is a MACRO: it
+ * expands in place and does not modify x. Narrowing floors (shifts right);
+ * widening does not saturate. fr_rescale_sat() rounds and saturates.
+ * The radixes are compared before they are subtracted: with u16 radix
+ * arguments on a 16-bit-int target (AVR) the difference is unsigned, and
+ * 2.0.x always took the right-shift branch there.
+ * Widening goes through I2FR: it is done in 32 bits (an s16 x on AVR was
+ * shifted as a 16-bit int in 2.0.x) and without a negative left shift.
  */
-#define FR_CHRDX(x, r_cur, r_new) (((r_cur) - (r_new)) >= 0 ? ((x) >> ((r_cur) - (r_new))) : ((x) << ((r_new) - (r_cur))))
+#define FR_CHRDX(x, r_cur, r_new) (((r_cur) >= (r_new)) ? ((x) >> ((r_cur) - (r_new))) : I2FR((x), (r_new) - (r_cur)))
 
 /* return only the fractional part of x */
 #define FR_FRAC(x, r) ((FR_ABS(x)) & ((((s32)1 << (r)) - 1)))
@@ -140,16 +158,20 @@ static inline s32 FR_div_rnd(s64 num, s32 den) {
     else                                     /* negative quotient */
         return (s32)((num - den / 2) / den);
 }
-#define FR_DIV(x, xr, y, yr) FR_div_rnd((s64)(x) << (yr), (s32)(y))
+/* x * 2^yr is formed by a multiply, not a shift: shifting a negative
+ * value left is undefined in C. Same value, and the same code when yr is
+ * a constant. */
+#define FR_DIV(x, xr, y, yr) FR_div_rnd((s64)(x) * ((s64)1 << (yr)), (s32)(y))
 
 /* FR_DIV_TRUNC: truncating division (old FR_DIV behavior). Useful when the
  * caller knows the quotient is exact or truncation is acceptable. */
-#define FR_DIV_TRUNC(x, xr, y, yr) ((s32)(((s64)(x) << (yr)) / (s32)(y)))
+#define FR_DIV_TRUNC(x, xr, y, yr) ((s32)(((s64)(x) * ((s64)1 << (yr))) / (s32)(y)))
 
 /* FR_DIV32: 32-bit-only division. Requires |x| < 2^(31-yr) to avoid
- * overflow in the intermediate (x << yr). Use FR_DIV for full-range
- * division with 64-bit intermediate. */
-#define FR_DIV32(x, xr, y, yr) (((s32)(x) << (yr)) / (s32)(y))
+ * overflow in the intermediate x * 2^yr. Use FR_DIV for full-range
+ * division with 64-bit intermediate. 2^yr is formed unsigned so that
+ * yr = 31 (only x = 0 is in range) does not overflow. */
+#define FR_DIV32(x, xr, y, yr) (((s32)(x) * (s32)((u32)1 << (yr))) / (s32)(y))
 
 /* Remainder: both operands should be at the same radix. */
 #define FR_MOD(x, y) ((x) % (y))
@@ -248,9 +270,43 @@ static inline s32 FR_div_rnd(s64 num, s32 den) {
   /*===============================================
    * Arithmetic operations
    */
-  s32 FR_FixMuls(s32 x, s32 y);   // mul signed, round-to-nearest, NOT saturated
-  s32 FR_FixMulSat(s32 x, s32 y); // mul signed, round-to-nearest, saturated
-  s32 FR_FixAddSat(s32 x, s32 y); // add signed, saturated
+  /* Radix-aware and saturating arithmetic (since 2.1.0).
+   *
+   * Radix arguments are 0..31; a radix above 31 returns 0. Rounding is
+   * to nearest with ties away from zero. The _sat forms clamp to
+   * FR_OVERFLOW_POS / FR_OVERFLOW_NEG instead of wrapping.
+   *
+   *   fr_mul(x, y, r)        x*y, x and y at radix r, result at r, wraps
+   *   fr_mul_sat(x, y, r)    x*y as above, saturated
+   *   fr_add_sat(x, y)       x+y, same radix, saturated
+   *   fr_sub_sat(x, y)       x-y, same radix, saturated
+   *   fr_neg_sat(x)          -x,  INT32_MIN -> INT32_MAX
+   *   fr_abs_sat(x)          |x|, INT32_MIN -> INT32_MAX
+   *   fr_div_sat(x, y, yr)   x/y, y at radix yr, result at x's radix;
+   *                          y == 0 gives FR_OVERFLOW_POS / _NEG by the
+   *                          sign of x, and 0 for 0/0
+   *   fr_rescale_sat(x, from, to)  change radix, rounded and saturated
+   *
+   * Define FR_NO_SAT to leave out fr_add_sat, fr_sub_sat, fr_neg_sat,
+   * fr_abs_sat, fr_div_sat and fr_rescale_sat (about 0.9 KB on AVR,
+   * 0.3 KB on Cortex-M4). fr_mul and fr_mul_sat stay: they share their
+   * helpers with the rest of the library and the 2D class uses
+   * fr_mul_sat.
+   *
+   * 2.0.x FR_FixMuls(x, y)   -> fr_mul(x, y, 16)
+   *       FR_FixMulSat(x, y) -> fr_mul_sat(x, y, 16)
+   *       FR_FixAddSat(x, y) -> fr_add_sat(x, y)
+   */
+  s32 fr_mul(s32 x, s32 y, u16 radix);
+  s32 fr_mul_sat(s32 x, s32 y, u16 radix);
+#ifndef FR_NO_SAT
+  s32 fr_add_sat(s32 x, s32 y);
+  s32 fr_sub_sat(s32 x, s32 y);
+  s32 fr_neg_sat(s32 x);
+  s32 fr_abs_sat(s32 x);
+  s32 fr_div_sat(s32 x, s32 y, u16 y_radix);
+  s32 fr_rescale_sat(s32 x, u16 in_radix, u16 out_radix);
+#endif /* FR_NO_SAT */
 
 /*================================================
  * Constants used in Trig tables, definitions
@@ -358,13 +414,22 @@ static inline s32 FR_div_rnd(s64 num, s32 den) {
  * fr_deg_to_bam: reduce to [-90, 90) + quadrant offset.
  */
 
-/* Pi constants at any radix: FR_PI(r) = round(pi * 2^r), etc.
- * Compiler evaluates at compile time when r is a constant.
- * Max safe radix: FR_PI r<=29, FR_TWO_PI r<=28, FR_HALF_PI r<=30. */
-#define FR_PI(r)             ((s32)(3.14159265358979323846  * (1LL << (r)) + 0.5))
-#define FR_TWO_PI(r)         ((s32)(6.28318530717958647692  * (1LL << (r)) + 0.5))
-#define FR_HALF_PI(r)        ((s32)(1.57079632679489661923  * (1LL << (r)) + 0.5))
-#define FR_THREE_HALF_PI(r)  ((s32)(4.71238898038468985769  * (1LL << (r)) + 0.5))
+/* Pi constants at any radix 0..31: FR_PI(r) = round(pi * 2^r), etc.
+ * Built from unsigned 64-bit integer constants, so a runtime radix uses integer
+ * arithmetic only (2.0.x used a double expression), and a constant radix
+ * still folds at compile time. A value that does not fit in s32 saturates
+ * to FR_OVERFLOW_POS: FR_PI above radix 29, FR_TWO_PI and
+ * FR_THREE_HALF_PI above 28, FR_HALF_PI above 30. */
+#define FR_PI_Q61            ((u64)7244019458077122842ULL) /* pi * 2^61   */
+#define FR_THREE_HALF_PI_Q60 ((u64)5433014593557842131ULL) /* 3pi/2 * 2^60 */
+#define FR_PI(r)             (((r) > 29) ? (s32)0x7fffffff : \
+    (s32)((FR_PI_Q61 + ((u64)1 << (60 - (r)))) >> (61 - (r))))
+#define FR_TWO_PI(r)         (((r) > 28) ? (s32)0x7fffffff : \
+    (s32)((FR_PI_Q61 + ((u64)1 << (59 - (r)))) >> (60 - (r))))
+#define FR_HALF_PI(r)        (((r) > 30) ? (s32)0x7fffffff : \
+    (s32)((FR_PI_Q61 + ((u64)1 << (61 - (r)))) >> (62 - (r))))
+#define FR_THREE_HALF_PI(r)  (((r) > 28) ? (s32)0x7fffffff : \
+    (s32)((FR_THREE_HALF_PI_Q60 + ((u64)1 << (59 - (r)))) >> (60 - (r))))
 
 /* Convenience aliases at radix 16 */
 #define FR_PI_R16       FR_PI(16)
@@ -528,12 +593,21 @@ static inline s32 fr_pow2_arg_slog2_10(s32 x) {
     return (x >=  0x20000000) ? (s32)0x7fffffff
          : (x <= -0x20000000) ? (s32)(-0x7fffffff - 1) : FR_SLOG2_10(x);
 }
-#define FR_EXP(input, radix)   (FR_pow2(fr_pow2_arg_k28((input), FR_kLOG2E_28), (radix)))
-#define FR_POW10(input, radix) (FR_pow2(fr_pow2_arg_k28((input), FR_kLOG2_10_28), (radix)))
+/* fr_pow2_mulk28(x, k, radix): 2^(x * k / 2^28) at radix, with the
+ * exponent kept in 64 bits (since 2.1.0), so e^x and 10^x are right at
+ * every radix 0..31 where the result fits. 2.0.x pinned the exponent to
+ * s32 first: FR_EXP(-1.0, 31) returned 0.5. */
+  s32 fr_pow2_mulk28(s32 x, s32 k, u16 radix);
+#define FR_EXP(input, radix)   (fr_pow2_mulk28((input), FR_kLOG2E_28, (radix)))
+#define FR_POW10(input, radix) (fr_pow2_mulk28((input), FR_kLOG2_10_28, (radix)))
 
 /* Shift-only (multiply-free) base-conversion variants.
  * Lower accuracy (~5-10 LSB at Q16.16) but no multiply instruction.
  * Use these on targets where 32x32->64 multiply is expensive.
+ * The exponent stays in s32, pinned past |input| = 0x50000000 (e) or
+ * 0x20000000 (10). That still gives 0 / FR_OVERFLOW_POS at radix <= 26;
+ * at radix 27..31 large negative inputs come out too high (radix 31:
+ * FR_EXP_FAST(-1.0) = 0.5). FR_EXP / FR_POW10 have no such limit.
  */
 #define FR_EXP_FAST(input, radix)   (FR_pow2(fr_pow2_arg_slog2e(input), radix))
 #define FR_POW10_FAST(input, radix) (FR_pow2(fr_pow2_arg_slog2_10(input), radix))
@@ -542,9 +616,9 @@ static inline s32 fr_pow2_arg_slog2_10(s32 x) {
  * Formatted output and string parsing
  *
  * Define FR_NO_PRINT before including this header to exclude all
- * print/format functions from compilation. This saves ~1.8 KB of ROM
- * on targets that don't need human-readable output (e.g. headless
- * sensor nodes, DSP-only firmware).
+ * print/format functions from compilation. This saves about 1.0 KB of
+ * ROM on Cortex-M4 and 2.2 KB on AVR, on targets that don't need
+ * human-readable output (e.g. headless sensor nodes, DSP-only firmware).
  *
  *   #define FR_NO_PRINT
  *   #include "FR_math.h"

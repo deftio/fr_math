@@ -76,7 +76,7 @@ for sweeps at radixes 8, 12, 16, and 24.
 
 | Area | Functions |
 | --- | --- |
-| Arithmetic | `FR_ADD`, `FR_SUB`, `FR_DIV`, `FR_DIV32`, `FR_MOD`, `FR_FixMuls`, `FR_FixMulSat`, `FR_CHRDX` |
+| Arithmetic | `FR_ADD`, `FR_SUB`, `FR_DIV`, `FR_DIV32`, `FR_MOD`, `fr_mul`, `fr_mul_sat`, `fr_add_sat`, `fr_sub_sat`, `fr_div_sat`, `fr_rescale_sat`, `FR_CHRDX` |
 | Utility | `FR_MIN`, `FR_MAX`, `FR_CLAMP`, `FR_ABS`, `FR_SGN` |
 | Trig (degree) | `fr_sin_deg`, `fr_cos_deg`, `fr_tan_deg`, `FR_SinI`, `FR_CosI`, `FR_TanI` |
 | Trig (radian/BAM) | `fr_sin`, `fr_cos`, `fr_tan`, `fr_sin_bam`, `fr_cos_bam`, `fr_tan_bam` |
@@ -93,18 +93,34 @@ Every function is covered by the TDD characterization suite in
 
 ## Lean build options
 
-Three compile-time `#define` guards let you strip optional subsystems
+Compile-time `#define` guards let you strip optional subsystems
 for ROM-constrained targets. Define them before including `FR_math.h`
 (or pass `-D` on the compiler command line):
 
-| Define | What it removes | Typical savings |
+| Define | What it removes | Saves (Cortex-M4 / ATmega328P) |
 |---|---|---|
-| `FR_CORE_ONLY` | Everything below (print + waves) | ~2.5 KB |
-| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH` (and their `_ctx` forms), `FR_numstr` | ~1.8 KB |
-| `FR_NO_WAVES` | `fr_wave_*` (6 shapes), `fr_adsr_*` (ADSR envelope), `FR_HZ2BAM_INC` | ~0.6 KB |
+| `FR_LEAN` | Degree trig, BAM tan, angle converters, `FR_log10`, `FR_hypot`, waves + ADSR | 1.7 KB / 5.8 KB |
+| `FR_CORE_ONLY` | Print + waves (shorthand for `FR_NO_PRINT` + `FR_NO_WAVES`) | 1.4 KB / 3.3 KB |
+| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH` (and their `_ctx` forms), `FR_numstr` | 1.0 KB / 2.2 KB |
+| `FR_NO_WAVES` | `fr_wave_*` (6 shapes), `fr_adsr_*` (ADSR envelope), `FR_HZ2BAM_INC` | 0.4 KB / 1.1 KB |
+| `FR_NO_SAT` | `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat`, `fr_rescale_sat` | 0.3 KB / 0.9 KB |
+
+Savings are measured against the full build of `FR_math.c` (gcc `-Os`).
+
+`FR_LEAN` keeps only radian trig (sin, cos, tan), inverse trig, sqrt,
+log2, ln, exp, pow2, and arithmetic, comparable to libfixmath's API.
+With `FR_NO_PRINT` it compiles to 6.3 KB (x86-64, clang -Os), or 5.9 KB
+with `FR_NO_SAT`. All of libfixmath's sources compile to 5.0 KB plus
+112 KB of BSS. `FR_LEAN` implies `FR_NO_WAVES`.
 
 `FR_CORE_ONLY` is a convenience shorthand that defines both
 `FR_NO_PRINT` and `FR_NO_WAVES` in one step.
+
+`FR_NO_SAT` works on its own or with any of the others. It keeps
+`fr_mul` and `fr_mul_sat`: they share their helpers with the rest of the
+library, and the 2D class uses `fr_mul_sat`. Set it for the whole build
+(`-DFR_NO_SAT` or `build_flags`), since it must be seen when `FR_math.c`
+is compiled.
 
 ```c
 /* Example: headless sensor node — math only, no print, no audio */
@@ -223,9 +239,11 @@ explains how the math functions themselves are built.
 | Multiply-free option | No | No | Yes (e.g. `FR_EXP_FAST`, `FR_hypot_fast8`) |
 | Wave generators | No | No | 6 shapes + ADSR |
 | Dependencies | None | ARM only | None |
-| Code size (Cortex-M0, -Os) | 2.4 KB | ~40 KB+ | 3.6 KB lean / 6.3 KB full |
+| Code size (Cortex-M0, -Os) | 2.5 KB | ~40 KB+ | 4.6 KB lean / 7.6 KB full |
 
-Sizes measured with `arm-none-eabi-gcc -mcpu=cortex-m0 -mthumb -Os`.
+Compiled library sizes, measured with `arm-none-eabi-gcc -mcpu=cortex-m0 -mthumb -Os`
+(libfixmath without `fix16_str.c`). The linker drops functions a program
+does not call, so linked sizes are smaller.
 libfixmath covers trig/sqrt/exp in Q16.16 only; FR_Math includes
 log/ln/log10, wave generators, ADSR, print helpers, and variable radix.
 CMSIS-DSP estimate is for the math function subset only.

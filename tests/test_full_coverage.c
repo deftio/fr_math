@@ -38,96 +38,123 @@ static int fail_count = 0;
     } \
 } while(0)
 
-/* Test FR_FixMuls - signed multiply with round-to-nearest */
+/* Test fr_mul - signed multiply with round-to-nearest */
 int test_fixmuls() {
     s32 result;
 
     /* Test positive * positive: 1.0 * 2.0 = 2.0 */
-    result = FR_FixMuls(0x10000, 0x20000);
+    result = fr_mul(0x10000, 0x20000, 16);
     if (result != 0x20000) return TEST_FAIL;
 
     /* Test negative * positive: -1.0 * 2.0 = -2.0 */
-    result = FR_FixMuls(-0x10000, 0x20000);
+    result = fr_mul(-0x10000, 0x20000, 16);
     if (result != -0x20000) return TEST_FAIL;
 
     /* Test positive * negative: 1.0 * -2.0 = -2.0 */
-    result = FR_FixMuls(0x10000, -0x20000);
+    result = fr_mul(0x10000, -0x20000, 16);
     if (result != -0x20000) return TEST_FAIL;
 
     /* Test negative * negative: -1.0 * -2.0 = 2.0 */
-    result = FR_FixMuls(-0x10000, -0x20000);
+    result = fr_mul(-0x10000, -0x20000, 16);
     if (result != 0x20000) return TEST_FAIL;
 
     /* Rounding test: 1.5 * 1.0 at radix 16.
      * 1.5 = 0x18000. Product = 0x18000 * 0x10000 = 0x180000000.
      * + 0x8000 = 0x180008000. >> 16 = 0x18000 = 1.5 exactly. */
-    result = FR_FixMuls(0x18000, 0x10000);
+    result = fr_mul(0x18000, 0x10000, 16);
     if (result != 0x18000) return TEST_FAIL;
 
     /* Rounding matters: 3 * 3 = 9 at full precision, but at radix 16
      * 0x30000 * 0x30000 = 0x900000000, + 0x8000 = 0x900008000,
      * >> 16 = 0x90000 = 9.0 exactly. */
-    result = FR_FixMuls(0x30000, 0x30000);
+    result = fr_mul(0x30000, 0x30000, 16);
     if (result != 0x90000) return TEST_FAIL;
 
     /* Rounding edge: product whose low 16 bits are exactly 0x8000 rounds up.
      * 0x18001 * 0x10000 = 0x180010000. + 0x8000 = 0x180018000. >> 16 = 0x18001. */
-    result = FR_FixMuls(0x18001, 0x10000);
+    result = fr_mul(0x18001, 0x10000, 16);
     if (result != 0x18001) return TEST_FAIL;
 
     return TEST_PASS;
 }
 
-/* Test FR_FixMulSat - saturating multiply with round-to-nearest */
+/* Test fr_mul_sat - saturating multiply with round-to-nearest */
 int test_fixmulsat() {
     s32 result;
 
     /* Normal: 1.0 * 2.0 = 2.0 */
-    result = FR_FixMulSat(0x10000, 0x20000);
+    result = fr_mul_sat(0x10000, 0x20000, 16);
     if (result != 0x20000) return TEST_FAIL;
 
     /* Overflow saturates to positive */
-    result = FR_FixMulSat(0x7FFF0000, 0x7FFF0000);
+    result = fr_mul_sat(0x7FFF0000, 0x7FFF0000, 16);
     if (result != FR_OVERFLOW_POS) return TEST_FAIL;
 
     /* Negative * positive */
-    result = FR_FixMulSat(-0x10000, 0x20000);
+    result = fr_mul_sat(-0x10000, 0x20000, 16);
     if (result != -0x20000) return TEST_FAIL;
 
     /* Negative * negative */
-    result = FR_FixMulSat(-0x10000, -0x20000);
+    result = fr_mul_sat(-0x10000, -0x20000, 16);
     if (result != 0x20000) return TEST_FAIL;
 
     /* Non-overflowing large multiply: 0x7FFFFFFF * 2 fits after >>16 */
-    result = FR_FixMulSat(0x7FFFFFFF, 2);
+    result = fr_mul_sat(0x7FFFFFFF, 2, 16);
     if (result != 0x10000) return TEST_FAIL;
 
     /* Negative overflow saturates to negative */
-    result = FR_FixMulSat(0x7FFF0000, -0x7FFF0000);
+    result = fr_mul_sat(0x7FFF0000, -0x7FFF0000, 16);
     if (result != FR_OVERFLOW_NEG) return TEST_FAIL;
 
     /* Rounding: same as FixMuls for non-overflowing inputs */
-    result = FR_FixMulSat(0x18000, 0x10000);
+    result = fr_mul_sat(0x18000, 0x10000, 16);
     if (result != 0x18000) return TEST_FAIL;
 
     return TEST_PASS;
 }
 
-/* Test FR_FixAddSat - uncovered function */  
+/* 2.1.0 saturating family: one pass through every function and branch */
+int test_sat_family() {
+    if (fr_sub_sat(5, 7) != -2) return TEST_FAIL;
+    if (fr_sub_sat((s32)0x80000000, 1) != FR_OVERFLOW_NEG) return TEST_FAIL;
+    if (fr_sub_sat(0x7fffffff, -1) != FR_OVERFLOW_POS) return TEST_FAIL;
+    if (fr_neg_sat(5) != -5 || fr_neg_sat((s32)0x80000000) != FR_OVERFLOW_POS) return TEST_FAIL;
+    if (fr_abs_sat(-5) != 5 || fr_abs_sat(5) != 5) return TEST_FAIL;
+    if (fr_div_sat(I2FR(3, 8), I2FR(2, 8), 8) != 384) return TEST_FAIL;       /* 1.5 */
+    if (fr_div_sat(-I2FR(3, 8), I2FR(2, 8), 8) != -384) return TEST_FAIL;
+    if (fr_div_sat(I2FR(3, 8), 0, 8) != FR_OVERFLOW_POS) return TEST_FAIL;
+    if (fr_div_sat(-1, 0, 8) != FR_OVERFLOW_NEG) return TEST_FAIL;
+    if (fr_div_sat(0, 0, 8) != 0) return TEST_FAIL;
+    if (fr_div_sat(0x7fffffff, 1, 8) != FR_OVERFLOW_POS) return TEST_FAIL;
+    if (fr_div_sat((s32)0x80000000, 1, 8) != FR_OVERFLOW_NEG) return TEST_FAIL;
+    if (fr_div_sat(1, 1, 32) != 0) return TEST_FAIL;
+    if (fr_rescale_sat(I2FR(3, 4), 4, 8) != I2FR(3, 8)) return TEST_FAIL;
+    if (fr_rescale_sat(24, 4, 0) != 2) return TEST_FAIL;                      /* 1.5 -> 2 */
+    if (fr_rescale_sat(I2FR(1, 0), 0, 31) != FR_OVERFLOW_POS) return TEST_FAIL;
+    if (fr_rescale_sat(1, 32, 0) != 0) return TEST_FAIL;
+    if (fr_mul(1, 1, 40) != 0 || fr_mul_sat(1, 1, 40) != 0) return TEST_FAIL;
+    if (fr_mul((s32)0x40000000, 4, 0) != 0) return TEST_FAIL;                 /* wraps */
+    if (fr_pow2_mulk28(I2FR(1, 16), FR_kLOG2E_28, 40) != 0) return TEST_FAIL;
+    if (fr_pow2_mulk28(I2FR(100, 16), FR_kLOG2E_28, 16) != FR_OVERFLOW_POS) return TEST_FAIL;
+    if (fr_pow2_mulk28(-I2FR(100, 16), FR_kLOG2E_28, 16) != 0) return TEST_FAIL;
+    return TEST_PASS;
+}
+
+/* Test fr_add_sat */  
 int test_fixaddsat() {
     s32 result;
     
     /* Test normal addition */
-    result = FR_FixAddSat(1000, 2000);
+    result = fr_add_sat(1000, 2000);
     
     /* Test positive overflow */
-    result = FR_FixAddSat(0x7FFFFFF0, 100);
+    result = fr_add_sat(0x7FFFFFF0, 100);
     
     /* Test negative overflow */
-    result = FR_FixAddSat(-0x7FFFFFF0, -100);
+    result = fr_add_sat(-0x7FFFFFF0, -100);
     
     /* Test mixed signs */
-    result = FR_FixAddSat(1000, -500);
+    result = fr_add_sat(1000, -500);
     
     (void)result;
     return TEST_PASS;
@@ -1132,15 +1159,15 @@ int test_cov_tan_deg_pole_bam() {
     return TEST_PASS;
 }
 
-/* FR_FixAddSat overflow wraps. The negative case regression-tests the
+/* fr_add_sat overflow saturates. The negative case regression-tests the
  * signed-overflow UB bug (optimizer deleted the wrap check at -Os), and
  * the 0+0 case regression-tests the old `sum <= 0` false positive. */
 int test_cov_addsat_neg_overflow() {
-    if (FR_FixAddSat(-2000000000, -2000000000) != (s32)0x80000000)
+    if (fr_add_sat(-2000000000, -2000000000) != (s32)0x80000000)
         return TEST_FAIL;
-    if (FR_FixAddSat(2000000000, 2000000000) != (s32)0x7fffffff)
+    if (fr_add_sat(2000000000, 2000000000) != (s32)0x7fffffff)
         return TEST_FAIL;
-    if (FR_FixAddSat(0, 0) != 0) return TEST_FAIL;
+    if (fr_add_sat(0, 0) != 0) return TEST_FAIL;
     return TEST_PASS;
 }
 
@@ -1390,7 +1417,7 @@ int test_scan_tan_deg_high_radix() {
 }
 
 /* #12: overflowing input wrapped (often to 0); it now saturates, as
- * FR_FixMulSat does, and in-range values are unchanged. */
+ * fr_mul_sat does, and in-range values are unchanged. */
 int test_scan_numstr_saturation() {
     if (FR_numstr("4294967296", 0)           != FR_OVERFLOW_POS) return TEST_FAIL;
     if (FR_numstr("65536", 16)               != FR_OVERFLOW_POS) return TEST_FAIL;
@@ -1631,6 +1658,7 @@ int main() {
     RUN_TEST(test_fixmuls);
     RUN_TEST(test_fixmulsat);
     RUN_TEST(test_fixaddsat);
+    RUN_TEST(test_sat_family);
 
     printf("\nDivision & Modulo:\n");
     RUN_TEST(test_div);

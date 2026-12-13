@@ -103,13 +103,13 @@ int main(void)
     printf("pi as s15.16 = 0x%08x = %d.%06d\n",
            pi_fixed,
            FR2I(pi_fixed, radix),                /* integer part */
-           FR2I((pi_fixed &amp; ((1 &lt;&lt; radix) - 1)) * 1000000, radix));
+           (s32)(((s64)(pi_fixed &amp; ((1 &lt;&lt; radix) - 1)) * 1000000) &gt;&gt; radix));
 
-    /* Multiply pi by 2 at the same radix using FR_FixMuls. */
-    s32 two_pi = FR_FixMuls(pi_fixed, I2FR(2, radix));
+    /* Multiply pi by 2 at the same radix with fr_mul_sat. */
+    s32 two_pi = fr_mul_sat(pi_fixed, I2FR(2, radix), radix);
     printf("2*pi ~= %d.%06d\n",
            FR2I(two_pi, radix),
-           FR2I((two_pi &amp; ((1 &lt;&lt; radix) - 1)) * 1000000, radix));
+           (s32)(((s64)(two_pi &amp; ((1 &lt;&lt; radix) - 1)) * 1000000) &gt;&gt; radix));
 
     return 0;
 }</code></pre>
@@ -202,7 +202,7 @@ int main(void)
      * Use FR_NUM for any value you know at compile time.              */
     s32 pi     = FR_NUM(3, 14159, 5, radix);   /* 3.14159  s15.16  */
     s32 two    = I2FR(2, radix);                /* 2.0      s15.16  */
-    s32 two_pi = FR_FixMuls(pi, two);            /* 2 * pi   s15.16  */
+    s32 two_pi = fr_mul_sat(pi, two, radix);     /* 2 * pi   s15.16  */
 
     /* ---- Runtime string parser: FR_numstr(string, radix) ----
      *
@@ -299,15 +299,12 @@ int main(void)
     FR_Matrix2D_CPT M;
     M.ID();                 /* identity at the default radix */
     M.setrotate(45);        /* rotate 45 degrees */
-    M.XlateI(100, 50);
+    M.XlateI(100, 50);      /* then translate by (100, 50) */
 
-    s32 px = I2FR(10, 16), py = I2FR(0, 16);
     s32 rx, ry;
-    M.XFormPtI(px, py, &amp;rx, &amp;ry);  /* result ~(107, 57) */
+    M.XFormPtI(10, 0, &amp;rx, &amp;ry);   /* integer in, integer out */
 
-    printf("x=%d y=%d\n",
-           FR2I(rx, 16),
-           FR2I(ry, 16));
+    printf("x=%d y=%d\n", (int)rx, (int)ry);   /* x=107 y=57 */
     return 0;
 }</code></pre>
 

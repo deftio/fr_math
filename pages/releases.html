@@ -5,7 +5,7 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Releases — FR_Math</title>
-  <meta name="description" content="FR_Math release history. Version 2.0.13 fixes fixed-point printing and adds output callbacks with context.">
+  <meta name="description" content="FR_Math release history. Version 2.1.0 adds radix-aware saturating arithmetic and fixes high- and low-radix results.">
   <link rel="stylesheet" href="assets/main.css">
 </head>
 <body>
@@ -20,6 +20,28 @@
 <p>Release highlights. For the full per-symbol change log, see
 <a href="https://github.com/deftio/fr_math/blob/master/release_notes.md">release_notes.md</a>
 in the repo.</p>
+
+<h2>v2.1.0 &mdash; 2026</h2>
+
+<p>Radix and saturation release (issue #23). Trig, log, power, print,
+waveform and 2D signatures are unchanged; the only source change is
+the three removed <code>FR_Fix*</code> helpers.</p>
+
+<ul>
+<li><strong>Breaking: three functions removed, no wrappers</strong>: <code>FR_FixMuls(x, y)</code> becomes <code>fr_mul(x, y, 16)</code>, <code>FR_FixMulSat(x, y)</code> becomes <code>fr_mul_sat(x, y, 16)</code> (or the radix your data actually uses), and <code>FR_FixAddSat</code> becomes <code>fr_add_sat</code>. At radix 16 the only difference is that an exact negative tie rounds away from zero, one LSB lower.</li>
+<li><strong>Radix-aware multiply (#23)</strong>: <code>fr_mul</code> and <code>fr_mul_sat</code> take the radix (0..31) as an argument. The 2.0.x helpers were fixed at radix 16, although the primer showed a radix argument.</li>
+<li><strong>Saturating family</strong>: <code>fr_add_sat</code>, <code>fr_sub_sat</code>, <code>fr_neg_sat</code>, <code>fr_abs_sat</code>, <code>fr_div_sat</code> (defined for a zero divisor) and <code>fr_rescale_sat</code>. Rounding is to nearest, ties away from zero.</li>
+<li><strong>Fixed: shared macros</strong>: <code>FR_CHRDX</code> shifted the wrong way on AVR with <code>u16</code> radixes (and so did mixed-radix <code>FR_ADD</code> / <code>FR_SUB</code>), <code>FR_NUM</code> overflowed at high radix, <code>FR_INT(INT32_MIN, 31)</code> returned 1, and the <code>FR_PI</code> family emitted floating-point code for a runtime radix.</li>
+<li><strong>Fixed: Arduino Uno conversions</strong>: <code>I2FR</code> shifted a 16-bit <code>int</code> on AVR, so <code>I2FR(100, 12)</code> was 16384 and the basic-math sketch printed 20 instead of 3700 (present before 2.0.13), and the 2D identity at radix 15-30 was wrong for the same reason. <code>I2FR</code>, <code>FR_CHRDX</code> and <code>FR_NUM</code> now widen to 32 bits and no longer shift negative values left. The guides' 2D examples printed wrong values and are fixed, and the <code>FR_EXP_FAST</code> / <code>FR_POW10_FAST</code> limit at radix 27-31 is documented.</li>
+<li><strong>Fixed: high and low radix</strong>: <code>FR_atan</code>, <code>FR_atan2</code>, <code>FR_acos</code>, <code>FR_asin</code>, <code>FR_ln</code>, <code>FR_log10</code>, <code>FR_EXP</code>, <code>FR_POW10</code> and <code>FR_pow2</code> returned wrong values at radix 29-31 or at very low radix (<code>FR_EXP(-1.0, 31)</code> returned 0.5). Signatures are unchanged, and radix-16 results match 2.0.13, so the accuracy table is unchanged.</li>
+<li><strong>Fixed: 2D matrix</strong>: <code>det()</code>, <code>inv()</code> and <code>*=</code> assumed radix 16, <code>add</code> / <code>sub</code> ignored a different radix, and <code>setrotate</code> misbehaved above radix 16. Every method now honors the matrix radix (0..30), and <code>inv()</code> fails cleanly when the inverse does not fit.</li>
+<li><strong>Tests</strong>: about 10.4 billion exact checks in <code>make test-saturation</code>, a second libFuzzer harness for the arithmetic, transcendentals and 2D class, the Arduino sketches built and run on the host, and <code>make check-docs</code> to keep documented signatures in step with the headers.</li>
+<li><strong><code>FR_NO_SAT</code> build option</strong>: leaves out the six optional <code>_sat</code> functions (0.3 KB on Cortex-M4, 0.9 KB on ATmega328P); <code>fr_mul</code> and <code>fr_mul_sat</code> stay.</li>
+<li><strong>Speed</strong>: 32-bit fast paths skip the 64-bit work when the result fits, so atan, atan2, ln and log2 run at 2.0.13 speed at common radixes. asin and acos are about 2 ns slower, and <code>fr_mul</code> about 0.9 ns slower at Q16.16 (host timings).</li>
+<li><strong>Size</strong>: the compiled <code>FR_math.c</code> grows from 6.2 to 7.5 KB on Cortex-M4 and from 17.2 to 20.4 KB on ATmega328P. A program links only the functions it calls: one calling <code>fr_sin</code> and <code>fr_mul_sat</code> links 998 bytes of FR_Math on Cortex-M4.</li>
+</ul>
+
+<hr>
 
 <h2>v2.0.13 &mdash; 2026</h2>
 

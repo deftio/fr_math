@@ -365,7 +365,7 @@ int main() {
     {
         grid(2048, -50.0, 50.0, -2.0, 2.0, a, b);
         R.push_back(run2("mul", "double a*b", "2048x2048 grid, a in [-50,50], b in [-2,2]", a, b, d_mul,
-                         [](int32_t x, int32_t y) { return FR_FixMuls(x, y); },
+                         [](int32_t x, int32_t y) { return fr_mul(x, y, 16); },
                          [](int32_t x, int32_t y) { return fix16_mul(x, y); }));
         fprintf(stderr, "  mul done\n");
         grid(2048, -50.0, 50.0, 0.5, 50.0, a, b);

@@ -3,7 +3,7 @@
  *
  *	@copy Copyright (C) <2001-2026>  <M. A. Chatterjee>
  *  @author M A Chatterjee <deftio [at] deftio [dot] com>
- *	@version 2.0.13 M. A. Chatterjee, cleaned up naming
+ *	@version 2.1.0 M. A. Chatterjee, cleaned up naming
  *
  *  This file contains integer math settable fixed point radix math routines for
  *  use on systems in which floating point is not desired or unavailable.
@@ -57,6 +57,9 @@ extern "C"
 //================================================
 // Simple class to handle coord transforms
 #define FR_MAT_DEFPREC (8) // default precision radix
+#define FR_MAT_MAXRADIX (30) // largest matrix radix: the identity needs +1.0 to fit in s32
+// A radix above FR_MAT_MAXRADIX passed to the constructor or set() is
+// replaced by FR_MAT_DEFPREC.
 
 	struct FR_Matrix2D_CPT
 	{
@@ -78,14 +81,14 @@ extern "C"
 		void ID(); // create Identity matrix
 
 		//=======================
-		FR_Matrix2D_CPT(u16 nRadix = FR_MAT_DEFPREC) : radix(nRadix) { ID(); }; // constructor
+		FR_Matrix2D_CPT(u16 nRadix = FR_MAT_DEFPREC) : radix((nRadix <= FR_MAT_MAXRADIX) ? nRadix : (u16)FR_MAT_DEFPREC) { ID(); }; // constructor
 
 		// matrix operators
-		s32 det();								// compute determinant, result is in same precision as radix (not 2*radix)
-		bool inv(FR_Matrix2D_CPT *nInv);		// inverse into nInv; returns false if singular or aliased
-		bool inv();								// inverse of this in place; returns false if singular
-		void add(const FR_Matrix2D_CPT *pAdd);	// matrix this = this+pAdd;
-		void sub(const FR_Matrix2D_CPT *pSub);	// matrix this = this-pSub;
+		s32 det();								// determinant at the matrix radix, rounded and saturated
+		bool inv(FR_Matrix2D_CPT *nInv);		// inverse into nInv; false if singular, aliased, or not representable (nInv unchanged)
+		bool inv();								// inverse of this in place; false if singular or not representable
+		void add(const FR_Matrix2D_CPT *pAdd);	// this = this+pAdd; pAdd is aligned to this radix, saturated
+		void sub(const FR_Matrix2D_CPT *pSub);	// this = this-pSub; pSub is aligned to this radix, saturated
 		void setrotate(s16 deg);				// set upr left 2x2 to rot matrix
 		void setrotate(s16 deg, u16 radix);		// set upr left 2x2 to rot matrix
 
@@ -93,7 +96,7 @@ extern "C"
 		FR_Matrix2D_CPT &operator+=(const FR_Matrix2D_CPT &nM);
 		FR_Matrix2D_CPT &operator-=(const FR_Matrix2D_CPT &nM);
 
-		// scalar operators
+		// scalar operators: X is at the matrix radix, result saturated
 		FR_Matrix2D_CPT &operator*=(const s32 &X);
 
 		bool checkfast()
@@ -126,6 +129,10 @@ extern "C"
 		}
 
 		//========================
+		// Range note: the Xlate and XFormPt functions below compute in s32 with
+		// no saturation. The caller keeps |x * m| and the translation within
+		// s32 (for example |x| < 2^(31 - radix) for a unit-scale matrix).
+		//
 		// XFormPtI takes Integer input and produces fixed pt output for multiple Xforms
 		// user is responsible for watching location of radix point.  For integer results use:
 		// MyMatrix.XFormPtI(x,y,&xp,&yp,MyMatrix.radix);

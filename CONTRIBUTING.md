@@ -79,7 +79,7 @@ ARM64) and ILP32 (most embedded targets).
 
 Rationale: v1 of this library used `signed long` for `s32`, which
 was 64 bits on LP64 and caused silent wrong answers in
-`FR_FixMulSat`, `FR_log2`, and others. We fixed this in v2 and we
+`FR_FixMulSat` (now `fr_mul_sat`), `FR_log2`, and others. We fixed this in v2 and we
 don't want to regress.
 
 ### 4. Portable shift semantics

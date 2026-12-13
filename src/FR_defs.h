@@ -102,7 +102,7 @@ typedef short FR_bool;
  * that care can check `result == FR_DOMAIN_ERROR` before using the value.
  *
  * FR_OVERFLOW_POS and FR_OVERFLOW_NEG are the saturating-overflow values
- * returned by FR_FixMulSat / FR_FixAddSat etc. They are deliberately the
+ * returned by fr_mul_sat / fr_add_sat etc. They are deliberately the
  * extremes of s32 so that they compare correctly under signed comparison.
  *
  * Note: FR_DOMAIN_ERROR equals INT32_MIN (the same value as FR_OVERFLOW_NEG
@@ -113,8 +113,8 @@ typedef short FR_bool;
  * exist to make caller intent self-documenting.
  */
 #define FR_DOMAIN_ERROR  ((s32)0x80000000) /* INT32_MIN: e.g. sqrt(<0)        */
-#define FR_OVERFLOW_POS  ((s32)0x7fffffff) /* INT32_MAX: e.g. FR_FixMulSat +  */
-#define FR_OVERFLOW_NEG  ((s32)0x80000000) /* INT32_MIN: e.g. FR_FixMulSat -  */
+#define FR_OVERFLOW_POS  ((s32)0x7fffffff) /* INT32_MAX: e.g. fr_mul_sat +    */
+#define FR_OVERFLOW_NEG  ((s32)0x80000000) /* INT32_MIN: e.g. fr_mul_sat -    */
 
 #define FR_FALSE (0)
 #define FR_TRUE (!FR_FALSE)

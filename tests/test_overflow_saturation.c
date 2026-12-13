@@ -94,6 +94,13 @@ int test_mul_radix() {
     b = I2FR(4, 4);    /* 4 << 4 = 64 */
     result = ((s32)a * (s32)b) >> 4;  /* (80 * 64) >> 4 = 5120 >> 4 = 320 = 20 << 4 */
     ASSERT_EQ(I2FR(20, 4), result, "Multiplication 5*4=20");
+
+    /* fr_mul / fr_mul_sat take the radix as an argument (2.1.0) */
+    ASSERT_EQ(I2FR(20, 4), fr_mul(I2FR(5, 4), I2FR(4, 4), 4), "fr_mul 5*4 at radix 4");
+    ASSERT_EQ(I2FR(3700, 12), fr_mul_sat(I2FR(100, 12), I2FR(37, 12), 12), "fr_mul_sat 100*37 at radix 12");
+    ASSERT_EQ(FR_OVERFLOW_POS, fr_mul_sat(I2FR(1000, 20), I2FR(1000, 20), 20), "1000*1000 at radix 20 saturates");
+    ASSERT_EQ(FR_OVERFLOW_NEG, fr_mul_sat(I2FR(-1000, 20), I2FR(1000, 20), 20), "-1000*1000 at radix 20 saturates");
+    ASSERT_EQ(fr_mul(I2FR(3, 8), I2FR(-7, 8), 8), I2FR(-21, 8), "fr_mul 3*-7 at radix 8");
     
     return TEST_PASS;
 }
@@ -180,9 +187,11 @@ int test_abs_edge_cases() {
     result = FR_ABS(0);
     ASSERT_EQ(0, result, "ABS of zero should be zero");
     
-    /* Test INT_MIN edge case (may overflow) */
-    /* Note: ABS(INT_MIN) cannot be represented in signed int */
-    /* This is a known limitation that should be documented */
+    /* FR_ABS(INT32_MIN) is undefined: -INT32_MIN does not fit in s32.
+     * fr_abs_sat and fr_neg_sat saturate it to INT32_MAX instead. */
+    ASSERT_EQ(FR_OVERFLOW_POS, fr_abs_sat((s32)0x80000000), "fr_abs_sat(INT32_MIN) saturates");
+    ASSERT_EQ(FR_OVERFLOW_POS, fr_neg_sat((s32)0x80000000), "fr_neg_sat(INT32_MIN) saturates");
+    ASSERT_EQ(100, fr_abs_sat(-100), "fr_abs_sat of negative");
     
     return TEST_PASS;
 }

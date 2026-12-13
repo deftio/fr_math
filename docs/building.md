@@ -32,7 +32,10 @@ CMake build.
 | `make test-shift` | Every suite rebuilt with clang and the shift-overflow checker in `tests/ubsan_shift_check.c`. |
 | `make test-print` | Checks formatting and parsing against reference results at radix 0..31. Sweeps every `s16` value and every `s16` pattern in the top 16 bits, tests truncation and rounding at `prec` 0..12, and runs 2,000,000 seeded random cases (part of `make test`, ~15 s). A failure prints its seed: `./build/test_print --seed <seed>`. |
 | `make test-print-s32` | Adds every one of the 2^32 inputs to `FR_printNumF` at radix 31, truncated and rounded (~30 min). |
-| `make fuzz` | Coverage-guided fuzzing of the print and parse functions with libFuzzer, ASan and UBSan (`FUZZ_TIME=60` seconds by default). Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (`FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang`). |
+| `make test-saturation` | Radix-aware and saturating arithmetic, conversion macros and high-radix transcendentals (part of `make test`, ~20 s). `make test-saturation-full` adds every `s16` × `s16` multiply at radix 0..16. |
+| `make test-sketches` | Builds and runs the Arduino sketches on the host (part of `make test`). |
+| `make fuzz` | Coverage-guided fuzzing with libFuzzer, ASan and UBSan: `fuzz-print` (print and parse functions) and `fuzz-arith` (arithmetic, conversion macros, transcendentals and the 2D class), `FUZZ_TIME=60` seconds each by default. Needs a clang with libFuzzer: any Linux clang, or Homebrew llvm on macOS (`FUZZ_CC=/opt/homebrew/opt/llvm/bin/clang`). |
+| `make check-docs` | Checks every documented signature and call in the docs against the headers (`scripts/check_doc_signatures.py`, needs python3; CI runs it). |
 | `make coverage` | Build with `-ftest-coverage -fprofile-arcs`, run tests, emit lcov report. |
 | `make clean` | Remove `build/`. |
 | `make cleanall` | Remove `build/` plus editor backups. |
@@ -101,7 +104,7 @@ The test sources are in `tests/`. `make test` runs these suites.
 
 | Binary | What it checks |
 | --- | --- |
-| `fr_test` | Radix conversions, `FR_ADD`, `FR_FixMuls`, rounding (legacy harness). |
+| `fr_test` | Radix conversions, `FR_ADD`, `fr_mul`, rounding (legacy harness). |
 | `test_comprehensive` | Trig (degree, radian, BAM), log/exp, sqrt, hypot. |
 | `test_2d` | 2D transforms, determinants, inverses. |
 | `test_overflow` | Overflow sentinels, saturation, edge radixes. |
@@ -111,6 +114,8 @@ The test sources are in `tests/`. `make test` runs these suites.
 | `test_arduino_compat` | Arduino build compatibility: compiles the headers as ESP32-style and AVR/USBAPI-style cores would (both include orders), plus type-size checks (issue #11). |
 | `test_exhaustive` | Every input, every radix 0..16, every function, with per-function error budgets; nothing skipped (zero crossings, poles, domain edges, both ends of `s32`). |
 | `test_print` | Print and parse checks across radix 0..31, plus seeded random cases. |
+| `test_saturation` | `fr_mul`, the `_sat` family, `FR_CHRDX`, `FR_INT`, `FR_NUM` and the pi constants against exact integer references at every radix 0..31, and the inverse trig, log and power functions at every input/output radix pair (~10 billion checks, ~20 s). |
+| Arduino sketches | `make test-sketches` builds every `examples/*/*.ino` on the host with a small Arduino shim (`tests/arduino_host.h`) and runs it. |
 
 The suite covers **99%** of the library source lines and every
 mathematically reachable branch. The remainder is defensive code
@@ -177,33 +182,43 @@ Sizes are for `FR_math.c` compiled with `-Os`.
 Lean = `-DFR_LEAN -DFR_NO_PRINT` (radian trig, inv trig, log/exp, sqrt).
 Core = `-DFR_CORE_ONLY` (+ degree trig, BAM tan, log10, hypot).
 Full = all features (+ print, waves, ADSR).
-With `-ffunction-sections` and linker `--gc-sections`, only the
-functions your application references are linked, so real flash
-usage will be smaller.
+
+These are compiled library sizes: all of `FR_math.c` in one object
+file. A program usually links much less. When `FR_math.c` is compiled
+with `-ffunction-sections -fdata-sections`, each function gets its own
+section, and linking with `-Wl,--gc-sections` drops every section that
+nothing calls. Arduino, PlatformIO and ESP-IDF builds do this by default.
+For example, a Cortex-M4 program that calls only `fr_sin` and
+`fr_mul_sat` links 998 bytes of FR_Math, against 8,372 bytes with the
+whole library linked. On an ATmega328P it is 3,042 against 21,852
+bytes, counting the compiler's 64-bit helpers.
+
+The optional C++ 2D module (`FR_math_2D.cpp`) is 1.7 KB on Cortex-M4
+and 5.1 KB on an ATmega328P, before the linker drops unused methods.
 
 <!-- SIZE_TABLE_START -->
 | Target | Lean | Core | Full |
 |--------|-----:|-----:|-----:|
-| AVR ATmega328P | 9.3 KB | 13.8 KB | 17.2 KB |
-| AVR ATtiny85 | 9.6 KB | 14.4 KB | 17.8 KB |
-| 68HC11 | 13.6 KB | 19.3 KB | 24.7 KB |
-| MSP430 | 8.1 KB | 11.7 KB | 14.4 KB |
-| Cortex-M4 (STM32) | 3.4 KB | 4.8 KB | 6.2 KB |
-| Cortex-M0 (RP2040) | 3.6 KB | 5.0 KB | 6.5 KB |
-| ARM Thumb | 3.6 KB | 5.1 KB | 6.8 KB |
-| Xtensa LX7 (ESP32-S3) | 4.0 KB | 5.6 KB | 7.2 KB |
-| RISC-V rv32 | 4.2 KB | 6.0 KB | 7.7 KB |
-| Xtensa LX106 (ESP8266) | 4.4 KB | 6.3 KB | 8.3 KB |
-| ARM32 | 4.5 KB | 6.3 KB | 8.6 KB |
-| m68k | 4.4 KB | 6.7 KB | 8.6 KB |
-| x86-32 | 5.5 KB | 7.7 KB | 10.6 KB |
-| MIPS32 | 5.8 KB | 8.2 KB | 11.1 KB |
-| PowerPC | 6.0 KB | 8.7 KB | 12.1 KB |
-| TCC x86 | 8.1 KB | 11.9 KB | 16.4 KB |
-| RISC-V rv64 | 4.3 KB | 6.0 KB | 7.9 KB |
-| x86-64 (GCC) | 5.1 KB | 6.9 KB | 9.5 KB |
-| AArch64 (ARM64) | 5.1 KB | 7.3 KB | 10.2 KB |
-| x86-64 (Clang) | 4.8 KB | 7.0 KB | 10.2 KB |
+| AVR ATmega328P | 12.4 KB | 17.0 KB | 20.4 KB |
+| AVR ATtiny85 | 12.6 KB | 17.4 KB | 20.8 KB |
+| 68HC11 | 19.2 KB | 24.7 KB | 30.1 KB |
+| MSP430 | 10.9 KB | 14.5 KB | 17.2 KB |
+| Cortex-M4 (STM32) | 4.7 KB | 6.0 KB | 7.5 KB |
+| Cortex-M0 (RP2040) | 4.6 KB | 6.0 KB | 7.6 KB |
+| ARM Thumb | 4.7 KB | 6.2 KB | 7.8 KB |
+| Xtensa LX7 (ESP32-S3) | 5.0 KB | 6.6 KB | 8.2 KB |
+| RISC-V rv32 | 5.7 KB | 7.4 KB | 9.1 KB |
+| Xtensa LX106 (ESP8266) | 5.7 KB | 7.6 KB | 9.6 KB |
+| ARM32 | 6.2 KB | 7.9 KB | 10.2 KB |
+| m68k | 6.4 KB | 8.6 KB | 10.6 KB |
+| x86-32 | 7.8 KB | 10.1 KB | 13.0 KB |
+| MIPS32 | 8.1 KB | 10.5 KB | 13.4 KB |
+| PowerPC | 8.6 KB | 11.3 KB | 14.7 KB |
+| TCC x86 | 11.1 KB | 14.9 KB | 19.4 KB |
+| RISC-V rv64 | 5.2 KB | 7.0 KB | 8.8 KB |
+| x86-64 (GCC) | 6.4 KB | 8.3 KB | 10.8 KB |
+| AArch64 (ARM64) | 6.8 KB | 8.9 KB | 11.8 KB |
+| x86-64 (Clang) | 6.3 KB | 8.6 KB | 11.8 KB |
 <!-- SIZE_TABLE_END -->
 
 ### Lean build options
@@ -212,19 +227,30 @@ Compile-time `#define` guards let you strip optional subsystems
 for ROM-constrained targets. Define them before including `FR_math.h`
 (or pass `-D` on the compiler command line):
 
-| Define | What it removes | Typical savings |
+| Define | What it removes | Saves (Cortex-M4 / ATmega328P) |
 |---|---|---|
-| `FR_LEAN` | Degree trig, BAM tan, angle converters, `FR_log10`, `FR_hypot`, waves + ADSR | ~3.7 KB |
-| `FR_CORE_ONLY` | Print + waves (shorthand for both below) | ~2.5 KB |
-| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH` (and their `_ctx` forms), `FR_numstr` | ~1.8 KB |
-| `FR_NO_WAVES` | `fr_wave_*` (6 shapes), `fr_adsr_*` (ADSR envelope), `FR_HZ2BAM_INC` | ~0.6 KB |
+| `FR_LEAN` | Degree trig, BAM tan, angle converters, `FR_log10`, `FR_hypot`, waves + ADSR | 1.7 KB / 5.8 KB |
+| `FR_CORE_ONLY` | Print + waves (shorthand for `FR_NO_PRINT` + `FR_NO_WAVES`) | 1.4 KB / 3.3 KB |
+| `FR_NO_PRINT` | `FR_printNumF`, `FR_printNumD`, `FR_printNumH` (and their `_ctx` forms), `FR_numstr` | 1.0 KB / 2.2 KB |
+| `FR_NO_WAVES` | `fr_wave_*` (6 shapes), `fr_adsr_*` (ADSR envelope), `FR_HZ2BAM_INC` | 0.4 KB / 1.1 KB |
+| `FR_NO_SAT` | `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat`, `fr_rescale_sat` | 0.3 KB / 0.9 KB |
+
+Savings are measured against the full build of `FR_math.c` (gcc `-Os`).
 
 `FR_LEAN` keeps only radian trig (sin, cos, tan), inverse trig, sqrt,
-log2, ln, exp, pow2, and arithmetic — comparable to libfixmath's API at
-4.8 KB text (x86-64, clang -Os). `FR_LEAN` implies `FR_NO_WAVES`.
+log2, ln, exp, pow2, and arithmetic, comparable to libfixmath's API.
+With `FR_NO_PRINT` it compiles to 6.3 KB (x86-64, clang -Os), or 5.9 KB
+with `FR_NO_SAT`. All of libfixmath's sources compile to 5.0 KB plus
+112 KB of BSS. `FR_LEAN` implies `FR_NO_WAVES`.
 
 `FR_CORE_ONLY` is a convenience shorthand that defines both
 `FR_NO_PRINT` and `FR_NO_WAVES` in one step.
+
+`FR_NO_SAT` works on its own or with any of the others. It keeps
+`fr_mul` and `fr_mul_sat`: they share their helpers with the rest of the
+library, and the 2D class uses `fr_mul_sat`. Set it for the whole build
+(`-DFR_NO_SAT` or `build_flags`), since it must be seen when `FR_math.c`
+is compiled.
 
 `FR_TRIG_S16_SAFE` (default off) removes nothing; it changes the sin/cos
 crest from exact ±65536 to ±65534 so a blind `(s16)(x >> 1)` cast yields

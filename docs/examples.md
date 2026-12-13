@@ -165,7 +165,7 @@ shift-only rescale).
 radix. Passing two will not compile. The conversion constant
 `20` for amplitude-to-dB is multiplied by shifting
 because `20 = 16 + 4`, which is cheaper than calling
-`FR_FixMuls` on a tiny constant.
+`fr_mul` on a tiny constant.
 
 ```c
 #include <stdio.h>
@@ -358,18 +358,22 @@ int main()
     M.setrotate(30);
     M.XlateRelativeI(100, 50);  /* uses the matrix's own radix */
 
-    /* Transform the point (10, 0) integer-in / fixed-out at the matrix radix. */
-    s32 xp, yp;
-    M.XFormPtI((s32)10, (s32)0, &xp, &yp);
-    printf("transformed = (%d, %d)  (integer at radix 16)\n",
-           (int)FR2I(xp, 16), (int)FR2I(yp, 16));
+    /* Transform the point (10, 0). With r = 0 the result stays at the
+     * matrix radix (s15.16): integer coordinates in, fixed-point out. */
+    s32 fx, fy;
+    M.XFormPtI(10, 0, &fx, &fy, 0);
+    printf("transformed = (%.3f, %.3f)\n", FR2D(fx, 16), FR2D(fy, 16));
 
-    /* Invert and round-trip the transformed point back */
+    /* The 4-argument form shifts back to integers (floors). */
+    s32 xp, yp;
+    M.XFormPtI(10, 0, &xp, &yp);
+    printf("as integers = (%d, %d)\n", (int)xp, (int)yp);
+
+    /* Invert and map a point back: (100, 50) is where the origin went. */
     if (M.inv()) {
         s32 bx, by;
-        M.XFormPtI(xp, yp, &bx, &by);
-        printf("round trip = (%d, %d)\n",
-               (int)FR2I(bx, 16), (int)FR2I(by, 16));
+        M.XFormPtI(100, 50, &bx, &by, 0);
+        printf("inverse of (100, 50) = (%.3f, %.3f)\n", FR2D(bx, 16), FR2D(by, 16));
     }
     return 0;
 }

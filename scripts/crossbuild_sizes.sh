@@ -157,9 +157,9 @@ fi
 fmt_kb() {
     local val="$1"
     if [[ "${val}" =~ ^[0-9]+$ ]]; then
-        local whole=$((val / 1024))
-        local frac=$(( (val % 1024) * 10 / 1024 ))
-        echo "${whole}.${frac} KB"
+        # tenths of a KB, rounded to nearest
+        local tenths=$(( (val * 10 + 512) / 1024 ))
+        echo "$((tenths / 10)).$((tenths % 10)) KB"
     else
         echo "${val}"
     fi
@@ -226,6 +226,15 @@ MD_TABLE+="|--------|-----:|-----:|-----:|"$'\n'
 MD_TABLE+="${MD_ROWS}"$'\n'
 MD_TABLE+="<!-- SIZE_TABLE_END -->"
 
+# The repo's text files use CRLF; the tables above are built with LF.
+# If the file was CRLF, convert the inserted lines to match.
+keep_crlf() {
+    local file="$1"
+    if grep -q $'\r$' "$file"; then
+        perl -pi -e 's/(?<!\r)\n/\r\n/' "$file"
+    fi
+}
+
 # Patch a markdown file between sentinels
 patch_markdown() {
     local file="$1"
@@ -239,6 +248,7 @@ patch_markdown() {
          {${MD_TABLE}}s
     " "$file"
 
+    keep_crlf "$file"
     echo "  patched: $file"
 }
 
@@ -275,6 +285,7 @@ patch_html() {
          {${replacement}}s
     " "$file"
 
+    keep_crlf "$file"
     echo "  patched: $file"
 }
 

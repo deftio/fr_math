@@ -9,7 +9,7 @@ conversions, add, subtract, multiply, divide, and utility macros.
 |-----------|-------------------|
 | Integer to fixed-point | `I2FR`, `FR_INT` |
 | Addition / subtraction | `FR_ADD`, `FR_SUB` |
-| Multiplication | `FR_FixMuls` (round-to-nearest) |
+| Multiplication | `fr_mul_sat` (radix argument, round-to-nearest, saturating) |
 | Division | `FR_DIV` (64-bit, rounded) |
 | Constant construction | `FR_NUM` (build 3.14159 from parts) |
 | String parsing | `FR_numstr` |

@@ -4,6 +4,26 @@ Release highlights. For the full per-symbol change log, see
 [release_notes.md](https://github.com/deftio/fr_math/blob/master/release_notes.md)
 in the repo.
 
+## v2.1.0 — 2026
+
+Radix and saturation release (issue #23). Trig, log, power, print,
+waveform and 2D signatures are unchanged; the only source change is
+the three removed `FR_Fix*` helpers.
+
+- **Breaking: three functions removed, no wrappers**: `FR_FixMuls(x, y)` becomes `fr_mul(x, y, 16)`, `FR_FixMulSat(x, y)` becomes `fr_mul_sat(x, y, 16)` (or the radix your data actually uses), and `FR_FixAddSat` becomes `fr_add_sat`. At radix 16 the only difference is that an exact negative tie rounds away from zero, one LSB lower.
+- **Radix-aware multiply (#23)**: `fr_mul` and `fr_mul_sat` take the radix (0..31) as an argument. The 2.0.x helpers were fixed at radix 16, although the primer showed a radix argument.
+- **Saturating family**: `fr_add_sat`, `fr_sub_sat`, `fr_neg_sat`, `fr_abs_sat`, `fr_div_sat` (defined for a zero divisor) and `fr_rescale_sat`. Rounding is to nearest, ties away from zero.
+- **Fixed: shared macros**: `FR_CHRDX` shifted the wrong way on AVR with `u16` radixes (and so did mixed-radix `FR_ADD` / `FR_SUB`), `FR_NUM` overflowed at high radix, `FR_INT(INT32_MIN, 31)` returned 1, and the `FR_PI` family emitted floating-point code for a runtime radix.
+- **Fixed: Arduino Uno conversions**: `I2FR` shifted a 16-bit `int` on AVR, so `I2FR(100, 12)` was 16384 and the basic-math sketch printed 20 instead of 3700 (present before 2.0.13), and the 2D identity at radix 15-30 was wrong for the same reason. `I2FR`, `FR_CHRDX` and `FR_NUM` now widen to 32 bits and no longer shift negative values left. The guides' 2D examples printed wrong values and are fixed, and the `FR_EXP_FAST` / `FR_POW10_FAST` limit at radix 27-31 is documented.
+- **Fixed: high and low radix**: `FR_atan`, `FR_atan2`, `FR_acos`, `FR_asin`, `FR_ln`, `FR_log10`, `FR_EXP`, `FR_POW10` and `FR_pow2` returned wrong values at radix 29-31 or at very low radix (`FR_EXP(-1.0, 31)` returned 0.5). Signatures are unchanged, and radix-16 results match 2.0.13, so the accuracy table is unchanged.
+- **Fixed: 2D matrix**: `det()`, `inv()` and `*=` assumed radix 16, `add` / `sub` ignored a different radix, and `setrotate` misbehaved above radix 16. Every method now honors the matrix radix (0..30), and `inv()` fails cleanly when the inverse does not fit.
+- **Tests**: about 10.4 billion exact checks in `make test-saturation`, a second libFuzzer harness for the arithmetic, transcendentals and 2D class, the Arduino sketches built and run on the host, and `make check-docs` to keep documented signatures in step with the headers.
+- **`FR_NO_SAT` build option**: leaves out the six optional `_sat` functions (0.3 KB on Cortex-M4, 0.9 KB on ATmega328P); `fr_mul` and `fr_mul_sat` stay.
+- **Speed**: 32-bit fast paths skip the 64-bit work when the result fits, so atan, atan2, ln and log2 run at 2.0.13 speed at common radixes. asin and acos are about 2 ns slower, and `fr_mul` about 0.9 ns slower at Q16.16 (host timings).
+- **Size**: the compiled `FR_math.c` grows from 6.2 to 7.5 KB on Cortex-M4 and from 17.2 to 20.4 KB on ATmega328P. A program links only the functions it calls: one calling `fr_sin` and `fr_mul_sat` links 998 bytes of FR_Math on Cortex-M4.
+
+---
+
 ## v2.0.13 — 2026
 
 Print-function release (issues #20 and #21). Existing calls print the
