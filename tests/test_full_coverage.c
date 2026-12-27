@@ -1650,6 +1650,188 @@ int test_trig_exact_codes() {
     return TEST_PASS;
 }
 
+/* Reference shift-and-subtract isqrt64 for bit-exact parity checks */
+static u32 ref_isqrt64_parity(uint64_t n) {
+    uint64_t root = 0;
+    uint64_t bit = (uint64_t)1 << 62;
+    while (bit > n) bit >>= 2;
+    while (bit != 0) {
+        uint64_t trial = root + bit;
+        if (n >= trial) {
+            n -= trial;
+            root = (root >> 1) + bit;
+        } else {
+            root >>= 1;
+        }
+        bit >>= 2;
+    }
+    if (n > root) root++;
+    return (u32)root;
+}
+
+/* Regression / parity test for CLZ bit-scan paths in sqrt, hypot, log, atan2 */
+int test_clz_bitscan_parity(void) {
+    u32 rng = 0x9e3779b9u;
+    int k, i;
+    u16 r;
+
+    /* 1. FR_sqrt parity against reference across edges and all 2^k +/- 1 */
+    if (FR_sqrt(-1, 16) != FR_DOMAIN_ERROR) return TEST_FAIL;
+    if (FR_sqrt(INT32_MIN, 16) != FR_DOMAIN_ERROR) return TEST_FAIL;
+    if (FR_sqrt(0, 16) != 0) return TEST_FAIL;
+
+    for (r = 0; r <= 30; r++) {
+        s32 edges[6] = { 0, 1, 2, 3, 4, INT32_MAX };
+        for (i = 0; i < 6; i++) {
+            s32 x = edges[i];
+            s32 expected = (x == 0) ? 0 : (s32)ref_isqrt64_parity((uint64_t)(u32)x << r);
+            if (FR_sqrt(x, r) != expected) return TEST_FAIL;
+        }
+        for (k = 0; k <= 30; k++) {
+            u32 p2 = (u32)1 << k;
+            u32 cands[3];
+            int c;
+            cands[0] = (p2 > 1u) ? (p2 - 1u) : 1u;
+            cands[1] = p2;
+            cands[2] = (p2 < 0x7fffffffu) ? (p2 + 1u) : 0x7fffffffu;
+            for (c = 0; c < 3; c++) {
+                s32 expected = (s32)ref_isqrt64_parity((uint64_t)cands[c] << r);
+                if (FR_sqrt((s32)cands[c], r) != expected) return TEST_FAIL;
+            }
+        }
+    }
+
+    /* Seeded PRNG sweep covering every MSB position for FR_sqrt */
+    for (i = 0; i < 4096; i++) {
+        u32 bits, val;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        bits = rng % 31u;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        val = ((u32)1 << bits) | (rng & (((u32)1 << bits) - 1u));
+        r = (u16)(rng % 31u);
+        if (FR_sqrt((s32)val, r) != (s32)ref_isqrt64_parity((uint64_t)val << r))
+            return TEST_FAIL;
+    }
+
+    /* 2. FR_hypot parity across edges (including 0 and INT32_MIN) and 64-bit range */
+    {
+        static const s32 hvals[] = {
+            0, 1, -1, 2, 3, 4, 32767, 32768, 65535, 65536,
+            (s32)0x3fffffff, (s32)0x40000000, INT32_MAX, INT32_MIN
+        };
+        int nvals = (int)(sizeof(hvals) / sizeof(hvals[0]));
+        int a, b;
+        for (a = 0; a < nvals; a++) {
+            for (b = 0; b < nvals; b++) {
+                uint64_t xx = (uint64_t)((int64_t)hvals[a] * (int64_t)hvals[a]);
+                uint64_t yy = (uint64_t)((int64_t)hvals[b] * (int64_t)hvals[b]);
+                u32 d = ref_isqrt64_parity(xx + yy);
+                s32 expected = (d > 0x7fffffffu) ? FR_OVERFLOW_POS : (s32)d;
+                if (FR_hypot(hvals[a], hvals[b], 16) != expected)
+                    return TEST_FAIL;
+            }
+        }
+    }
+    for (i = 0; i < 2048; i++) {
+        u32 ba, bb, va, vb;
+        s32 x, y;
+        uint64_t xx, yy;
+        u32 d;
+        s32 expected;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        ba = rng % 31u;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        va = ((u32)1 << ba) | (rng & (((u32)1 << ba) - 1u));
+        x = (rng & 0x80000000u) ? -(s32)va : (s32)va;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        bb = rng % 31u;
+        rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+        vb = ((u32)1 << bb) | (rng & (((u32)1 << bb) - 1u));
+        y = (rng & 0x80000000u) ? -(s32)vb : (s32)vb;
+        xx = (uint64_t)((int64_t)x * (int64_t)x);
+        yy = (uint64_t)((int64_t)y * (int64_t)y);
+        d = ref_isqrt64_parity(xx + yy);
+        expected = (d > 0x7fffffffu) ? FR_OVERFLOW_POS : (s32)d;
+        if (FR_hypot(x, y, 16) != expected) return TEST_FAIL;
+    }
+
+    /* 3. FR_log2 / FR_ln / FR_log10 exact power-of-2 & shift-invariance across MSB 0..30 */
+    if (FR_log2(0, 16, 16) != FR_LOG2MIN) return TEST_FAIL;
+    if (FR_log2(-1, 16, 16) != FR_LOG2MIN) return TEST_FAIL;
+    if (FR_log2(INT32_MIN, 16, 16) != FR_LOG2MIN) return TEST_FAIL;
+
+    for (k = 0; k <= 30; k++) {
+        s32 p2 = (s32)((u32)1 << k);
+        for (r = 0; r <= 31; r++) {
+            s32 expected_r16 = ((s32)k - (s32)r) * 65536;
+            if (FR_log2(p2, r, 16) != expected_r16) return TEST_FAIL;
+        }
+    }
+    /* Shifting x and radix by the same amount must produce identical output */
+    for (i = 0; i < 256; i++) {
+        u32 base = (u32)(i + 1);
+        int sh;
+        s32 base_l2 = FR_log2((s32)base, 0, 16);
+        s32 base_ln = FR_ln((s32)base, 0, 16);
+        s32 base_l10 = FR_log10((s32)base, 0, 16);
+        for (sh = 1; sh <= 22; sh++) {
+            s32 shifted = (s32)(base << sh);
+            if (FR_log2(shifted, (u16)sh, 16) != base_l2) return TEST_FAIL;
+            if (FR_ln(shifted, (u16)sh, 16) != base_ln) return TEST_FAIL;
+            if (FR_log10(shifted, (u16)sh, 16) != base_l10) return TEST_FAIL;
+        }
+    }
+    /* Check bit-30 boundary (2^30 - 1, 2^30, 2^30 + 1, INT32_MAX) */
+    {
+        s32 a = FR_log2(0x3fffffff, 16, 16);
+        s32 b = FR_log2(0x40000000, 16, 16);
+        s32 c = FR_log2(0x40000001, 16, 16);
+        s32 d = FR_log2(INT32_MAX, 16, 16);
+        if (!(a <= b && b <= c && c <= d)) return TEST_FAIL;
+        if (b != 14 * 65536) return TEST_FAIL;
+    }
+
+    /* 4. FR_atan2 / FR_atan scale-invariance across mx < 2^15, [2^15, 2^16), >= 2^16 */
+    {
+        static const s32 pairs[][2] = {
+            { 1, 1 }, { 1, 2 }, { 2, 1 }, { 3, 5 }, { 7, 11 },
+            { 13, 31 }, { 100, 257 }, { 511, 513 }, { 1023, 2049 },
+            { 32767, 16384 }, { 32768, 16384 }, { 32769, 16384 },
+            { 65535, 32768 }, { 65536, 32768 }, { 65537, 32768 }
+        };
+        int np = (int)(sizeof(pairs) / sizeof(pairs[0]));
+        for (i = 0; i < np; i++) {
+            s32 y0 = pairs[i][0];
+            s32 x0 = pairs[i][1];
+            s32 ref_pp = FR_atan2(y0, x0, 16);
+            s32 ref_pn = FR_atan2(y0, -x0, 16);
+            s32 ref_np = FR_atan2(-y0, x0, 16);
+            s32 ref_nn = FR_atan2(-y0, -x0, 16);
+            int sh;
+            for (sh = 1; sh <= 14; sh++) {
+                if ((uint64_t)(u32)y0 << sh > (uint64_t)INT32_MAX) break;
+                if ((uint64_t)(u32)x0 << sh > (uint64_t)INT32_MAX) break;
+                {
+                    s32 ys = (s32)((u32)y0 << sh);
+                    s32 xs = (s32)((u32)x0 << sh);
+                    if (FR_atan2(ys, xs, 16) != ref_pp) return TEST_FAIL;
+                    if (FR_atan2(ys, -xs, 16) != ref_pn) return TEST_FAIL;
+                    if (FR_atan2(-ys, xs, 16) != ref_np) return TEST_FAIL;
+                    if (FR_atan2(-ys, -xs, 16) != ref_nn) return TEST_FAIL;
+                }
+            }
+        }
+        /* FR_atan consistency with FR_atan2(x, 1 << r, out_r) across radices */
+        for (r = 0; r <= 30; r++) {
+            s32 one = (s32)((u32)1 << r);
+            if (FR_atan(one, r, 16) != FR_atan2(one, one, 16)) return TEST_FAIL;
+            if (FR_atan(-one, r, 16) != FR_atan2(-one, one, 16)) return TEST_FAIL;
+        }
+    }
+
+    return TEST_PASS;
+}
+
 /* Main test runner */
 int main() {
     printf("\n=== FR_Math Full Coverage Test Suite ===\n\n");
@@ -1731,6 +1913,7 @@ int main() {
     RUN_TEST(test_tan_near_pole);
     RUN_TEST(test_pow_range);
     RUN_TEST(test_edge_sentinels);
+    RUN_TEST(test_clz_bitscan_parity);
 
     printf("\n=== Test Summary ===\n");
     printf("Total: %d, Passed: %d, Failed: %d\n", 
