@@ -53,6 +53,55 @@
 #endif
 
 /*=======================================================
+ * Internal bit-scan helpers (floor(log2(x)) for x != 0)
+ *
+ * Returns the 0-based index of the most significant set bit:
+ *   fr_msb32(x): 0..31 for non-zero u32 x
+ *   fr_msb64(x): 0..63 for non-zero uint64_t x
+ *
+ * Gated behind compiler width macros so 16-bit-int targets (AVR, MSP430)
+ * never pass a 32-bit value to 16-bit __builtin_clz. Non-GCC/Clang
+ * toolchains use a portable 5-step binary search.
+ */
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(FR_NO_CLZ_BUILTIN)
+#if defined(__SIZEOF_INT__) && (__SIZEOF_INT__ == 4)
+#define FR_MSB32_BUILTIN(x) ((u32)(31 - __builtin_clz((unsigned int)(x))))
+#elif defined(__SIZEOF_LONG__) && (__SIZEOF_LONG__ == 4)
+#define FR_MSB32_BUILTIN(x) ((u32)(31 - __builtin_clzl((unsigned long)(x))))
+#endif
+#if defined(__SIZEOF_LONG_LONG__) && (__SIZEOF_LONG_LONG__ == 8)
+#define FR_MSB64_BUILTIN(x) ((u32)(63 - __builtin_clzll((unsigned long long)(x))))
+#endif
+#endif
+
+static u32 fr_msb32(u32 x)
+{
+#ifdef FR_MSB32_BUILTIN
+	return FR_MSB32_BUILTIN(x);
+#else
+	u32 r = 0;
+	if (x >= ((u32)1 << 16)) { x >>= 16; r += 16; }
+	if (x >= ((u32)1 << 8))  { x >>= 8;  r += 8;  }
+	if (x >= ((u32)1 << 4))  { x >>= 4;  r += 4;  }
+	if (x >= ((u32)1 << 2))  { x >>= 2;  r += 2;  }
+	if (x >= ((u32)1 << 1))  { r += 1; }
+	return r;
+#endif
+}
+
+static u32 fr_msb64(uint64_t x)
+{
+#ifdef FR_MSB64_BUILTIN
+	return FR_MSB64_BUILTIN(x);
+#else
+	u32 hi = (u32)(x >> 32);
+	if (hi != 0)
+		return (u32)(32u + fr_msb32(hi));
+	return fr_msb32((u32)x);
+#endif
+}
+
+/*=======================================================
  * Trig lookup tables (inlined — no separate header needed)
  *
  * Sine quadrant table: 129 entries covering [0, pi/2] in u0.15 format.
@@ -1211,8 +1260,18 @@ static s32 fr_atan2_mag(u32 uy, int yneg, u32 ux, int xneg, u16 out_radix)
 		/* Scale both by the same power of two (the angle does not change) so
 		 * mx sits in [2^15, 2^16): the ratio then keeps 16 bits whatever the
 		 * input magnitude, and mn << 16 cannot overflow u32. */
-		while (mx >= ((u32)1 << 16)) { mx >>= 1; mn >>= 1; }
-		while (mx <  ((u32)1 << 15)) { mx <<= 1; mn <<= 1; }
+		if (mx >= ((u32)1 << 16))
+		{
+			u32 sh = fr_msb32(mx) - 15u;
+			mx >>= sh;
+			mn >>= sh;
+		}
+		else if (mx < ((u32)1 << 15))
+		{
+			u32 sh = 15u - fr_msb32(mx);
+			mx <<= sh;
+			mn <<= sh;
+		}
 
 		/* t = mn / mx in u0.16, rounded; t is in [0, 65536]. */
 		t   = ((mn << 16) + (mx >> 1)) / mx;
@@ -1481,24 +1540,16 @@ static s32 fr_log2_r16(s32 input, u16 radix)
 	u32 m, u;
 
 
-	/* Step 1: find the position of the leading 1 bit. */
+	/* Step 1: find the position of the leading 1 bit (input > 0, so p in 0..30). */
 	u = (u32)input;
-	p = 0;
-	while (u > 1)
-	{
-		u >>= 1;
-		p++;
-	}
+	p = (s32)fr_msb32(u);
 
 	/* Step 2: shift input so the leading 1 bit is at bit 30 (s1.30 mantissa).
 	 * Equivalently: m = input << (30 - p), where m is in [2^30, 2^31).
 	 * The fractional part of m / 2^30 is in [0, 1), and that's what we look
 	 * up in the table.
 	 */
-	if (p >= 30)
-		m = (u32)input >> (p - 30);
-	else
-		m = (u32)input << (30 - p);
+	m = u << (30 - p);
 
 	/* m is now in [2^30, 2^31). Subtract 2^30 to get the fractional part
 	 * (m_frac in [0, 2^30)). Index into the 64-entry table is the top 6
@@ -1986,20 +2037,22 @@ s32 FR_numstr(const char *s, u16 radix)
  */
 static u32 fr_isqrt64(uint64_t n)
 {
-	uint64_t root = 0;
-	uint64_t bit  = (uint64_t)1 << 62;
-	while (bit > n) bit >>= 2;
+	uint64_t root, bit;
+	if (n == 0)
+		return 0;
+	bit = (uint64_t)1 << (fr_msb64(n) & ~1u);
+	/* First step always succeeds since bit <= n. */
+	n -= bit;
+	root = bit;
+	bit >>= 2;
 	while (bit != 0)
 	{
 		uint64_t trial = root + bit;
+		root >>= 1;
 		if (n >= trial)
 		{
 			n -= trial;
-			root = (root >> 1) + bit;
-		}
-		else
-		{
-			root >>= 1;
+			root += bit;
 		}
 		bit >>= 2;
 	}
